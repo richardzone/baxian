@@ -50,7 +50,7 @@ workdir=$(mktemp -d)
 trap 'rm -rf "$workdir"' EXIT
 
 admin_json=$(sops -d --output-type json secrets/admin.sops.yaml)
-TOKEN=$(jq -er '.subscription_token | select(type == "string" and test("^[A-Za-z0-9_-]{32,}$"))' <<<"$admin_json") \
+TOKEN=$(jq -er '.subscription_token | select(type == "string" and test("\\A[A-Za-z0-9_-]{32,}\\z"))' <<<"$admin_json") \
   || { echo "secrets/admin.sops.yaml 的 subscription_token 缺失、短于 32 位或包含非法字符（仅允许字母、数字、_、-），不发布" >&2; exit 1; }
 CF=$(jq -er '.cloudflare_publish_token | select(type == "string" and length > 0)' <<<"$admin_json") \
   || { echo "secrets/admin.sops.yaml 缺少 cloudflare_publish_token" >&2; exit 1; }

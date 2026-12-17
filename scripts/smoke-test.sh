@@ -82,7 +82,9 @@ run_local() {  # $1 本地配置文件  $2 日志文件 → stdout 出口 IP
     echo "NO_LOCAL_SINGBOX"
     return 0
   fi
-  trap 'kill "$sb_pid" 2>/dev/null || true' INT TERM
+  trap '[ -n "${sb_pid:-}" ] && kill "$sb_pid" 2>/dev/null || true' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   sing-box run -c "$1" > "$2" 2>&1 & sb_pid=$!
   sleep 3
   ip=$(curl -s -m 15 -x "http://127.0.0.1:${port}" https://api.ipify.org || true)
