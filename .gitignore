@@ -7,8 +7,10 @@ secrets.yml
 *.secret.yml
 secrets/*.yaml
 secrets/*.yml
+secrets/*.json
 secrets/**/*.yaml
 secrets/**/*.yml
+secrets/**/*.json
 !secrets/*.sops.yaml
 !secrets/**/*.sops.yaml
 !secrets/*.example.yaml

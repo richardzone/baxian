@@ -6,7 +6,7 @@
 #   ./scripts/init.sh                          # 交互式引导输入
 #
 # 做的事：
-#   1. 检查本机依赖（sops、age / age-keygen、jq、openssl、python3、uuidgen）
+#   1. 检查本机依赖（sops、age / age-keygen、jq、openssl、python3）
 #   2. 检查或生成 admin age 密钥（~/.config/sops/age/keys.txt），绝不打印私钥
 #   3. 更新 fleet.yaml 的 site.base_domain / site.acme_email / site.default_user 并同步 fleet.json
 #   4. 同步 modules/users.nix 中的主用户名
@@ -44,7 +44,7 @@ log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" >&2; }
 
 # ── 1. 检查本机工具 ───────────────────────────────────────
 missing=()
-for c in sops age-keygen jq openssl python3 uuidgen; do
+for c in sops age-keygen jq openssl python3; do
   command -v "$c" >/dev/null 2>&1 || missing+=("$c")
 done
 if [ ${#missing[@]} -gt 0 ]; then
@@ -82,6 +82,12 @@ if [ -z "$default_user" ]; then
     read -r -p "主代理用户名（仅字母/数字/连字符/下划线）[当前 ${cur_user}]: " default_user
     default_user="${default_user:-$cur_user}"
   fi
+fi
+
+# 校验根域名格式（禁止 :// 协议前缀、路径或空白）
+if [ -z "$base_domain" ] || [[ "$base_domain" == *"://"* ]] || printf '%s\n' "$base_domain" | grep -Eq '[[:space:]/]'; then
+  log "根域名「${base_domain}」不合法：请填纯域名（例如 myproxy.net），不要包含 :// 或空白"
+  exit 1
 fi
 
 # 校验用户名合法性（与 modules/users.nix 和 client-config.py 的 Nix 标识符规则一致）

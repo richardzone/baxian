@@ -134,6 +134,13 @@ exit 0
         self.assertIn("已重启回来", err)
         self.assertIn("Ubuntu 24.04", out)
 
+    def test_preflight_requires_unattended_upgrade_and_dnf_handles_non_ol8(self):
+        src = PATCH_SH.read_text(encoding="utf-8")
+        self.assertIn("command -v unattended-upgrade", src)
+        self.assertIn("sudo apt-get install -y unattended-upgrades", src)
+        self.assertIn('[ "${ID:-}" = ol ] && [[ "${VERSION_ID:-}" == 8* ]]', src)
+        self.assertIn("dnf -y --security upgrade", src)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

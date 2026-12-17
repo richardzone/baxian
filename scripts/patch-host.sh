@@ -227,7 +227,12 @@ run() {
     apt-get update -q || return $?
     unattended-upgrade -v
   elif command -v dnf >/dev/null; then
-    dnf -y --disablerepo="*" --enablerepo="ol8_baseos_latest,ol8_appstream,ol8_UEKR6,ol8_addons,ol8_oci_included" upgrade
+    if [ "${ID:-}" = ol ] && [[ "${VERSION_ID:-}" == 8* ]]; then
+      dnf -y --disablerepo="*" --enablerepo="ol8_baseos_latest,ol8_appstream,ol8_UEKR6,ol8_addons,ol8_oci_included" upgrade
+    else
+      echo "提示：检测到非 Oracle Linux 8 发行版（${PRETTY_NAME:-${ID:-unknown}}），执行默认安全升级（dnf -y --security upgrade）"
+      dnf -y --security upgrade
+    fi
   else
     echo "不认识的包管理器"; return 2
   fi
@@ -243,6 +248,11 @@ if systemctl is-active --quiet baxian-patch 2>/dev/null; then
   echo "上一次 --apply 还在跑，用 --status 接上" >&2; exit 2
 fi
 if command -v apt-get >/dev/null; then
+  if ! command -v unattended-upgrade >/dev/null 2>&1; then
+    echo "缺少 unattended-upgrade 命令，无法仅安装安全更新。" >&2
+    echo "请先在目标机安装：sudo apt-get install -y unattended-upgrades" >&2
+    exit 2
+  fi
   procmd=$(command -v pro || command -v ua || true)
   if [ "$VERSION_ID" = 20.04 ] && ! { [ -n "$procmd" ] && "$procmd" status 2>/dev/null | grep -Eq '^esm-infra +yes +enabled'; }; then
     echo "Ubuntu 20.04 已过标准支持期，没启用 esm-infra 就拿不到安全更新。" >&2

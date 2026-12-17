@@ -43,8 +43,8 @@
 |---|---|---|---|
 | **VLESS + REALITY** | `443/tcp` | 无需证书 | 主力抗主动探测：握手转发给真实大站，SNI 不暴露自有域名 |
 | **Hysteria 2** | `30000-30030/udp` | ACME DNS-01 | 高丢包/弱网首选，带 `nftables` 端口跳跃对抗 UDP QoS |
-| **TUIC v5**（可选） | `30443/udp` | ACME DNS-01 | QUIC 备选，默认关闭，按需在主机配置开启 |
-| **NaiveProxy**（可选） | 跟随 REALITY 端口/udp | ACME DNS-01 | 走真 Chrome HTTP/3 栈，默认关闭，按需开启 |
+| **TUIC v5**（可选） | `30443/udp` | ACME DNS-01 | QUIC 备选，默认关闭；开启需在主机配置（`hosts-sm/<host>.nix`）与 `modules/users.nix` 两处同步启用 |
+| **NaiveProxy**（可选） | 跟随 REALITY 端口/udp | ACME DNS-01 | 走真 Chrome HTTP/3 栈，默认关闭；开启需在主机配置（`hosts-sm/<host>.nix`）与 `modules/users.nix` 两处同步启用 |
 
 ### 为什么这套模板比手搓脚本更稳、更安全
 

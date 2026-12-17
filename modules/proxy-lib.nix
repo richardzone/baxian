@@ -282,22 +282,28 @@ rec {
       '';
     }
     {
-      assertion = !(cfg.protocols.tuic && cfg.tuicPort == cfg.hysteria2Port);
-      message = "TUIC 与 Hysteria2 都基于 QUIC，不能共用同一 UDP 端口";
+      assertion = (cfg.protocols.tuic && cfg.protocols.hysteria2)
+        -> !(cfg.tuicPort >= cfg.hysteria2HopStart
+          && cfg.tuicPort <= cfg.hysteria2HopEnd);
+      message = ''
+        TUIC 端口 (${toString cfg.tuicPort}) 不能落在 Hysteria2 端口跳跃区间
+        (${toString cfg.hysteria2HopStart}-${toString cfg.hysteria2HopEnd}) 内，两者都基于 QUIC/UDP 会冲突。
+      '';
     }
     {
-      assertion = cfg.protocols.reality
+      assertion = (cfg.protocols.reality && cfg.protocols.hysteria2)
         -> !(cfg.realityPort >= cfg.hysteria2HopStart
           && cfg.realityPort <= cfg.hysteria2HopEnd);
       message = "REALITY 端口不应落在 Hysteria2 端口跳跃区间内";
     }
     {
       assertion = cfg.protocols.naive ->
-        !(naivePort == cfg.tuicPort
-          || (naivePort >= cfg.hysteria2HopStart
+        !((cfg.protocols.tuic && naivePort == cfg.tuicPort)
+          || (cfg.protocols.hysteria2
+              && naivePort >= cfg.hysteria2HopStart
               && naivePort <= cfg.hysteria2HopEnd));
       message = ''
-        naive 端口 (${toString naivePort}) 与其他 UDP 协议冲突：
+        naive 端口 (${toString naivePort}) 与其他已启用的 UDP 协议冲突：
         TUIC 用 ${toString cfg.tuicPort}，Hysteria2 占用
         ${toString cfg.hysteria2HopStart}-${toString cfg.hysteria2HopEnd}。
         用 baxian.proxy.naivePort 显式错开。

@@ -296,7 +296,7 @@ fail=0
 report() {
   local h="$1" rc="$2" status smoke_res
   if [ "$rc" = 0 ]; then
-    status=$(grep -E "跳过激活|正常运行|已是目标版本" "$logdir/$h.log" | tail -1 | sed -E 's/^\[[0-9:]+\] //; s/。下一步.*//; s/，工作区有未提交改动/*/')
+    status=$(grep -E "跳过激活|正常运行|已是目标版本" "$logdir/$h.log" | tail -1 | sed -E 's/^\[[0-9:]+\] //; s/。下一步.*//; s/，工作区有未提交改动/*/' || true)
     smoke_res=$(grep -cE "✅" "$logdir/$h.log" || true)
     printf '  ✅ %-10s %s%s\n' "$h" "$status" "$([ "$smoke" = 1 ] && echo "  冒烟 ${smoke_res}/2")"
   else

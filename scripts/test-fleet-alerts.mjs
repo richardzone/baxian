@@ -245,6 +245,16 @@ try {
   assert.equal(rMissingKid.status, 403, 'missing kid JWT must return 403');
   assert.equal(jwksFetched, 0, 'invalid/empty kid must fail closed before fetching JWKS');
   console.log('ok dashboard Access JWT fail-closed (missing header, empty/missing kid, non-GET)');
+
+  // /api/report 非对象 JSON 请求体（null / [] / "str" / 123）必须返回 400，而不是 500 TypeError
+  for (const badBody of ['null', '[]', '"hello"', '123']) {
+    const rBad = await worker.fetch(new Request('https://fleet-ingest.example.invalid/api/report', {
+      method: 'POST',
+      body: badBody,
+    }), env);
+    assert.equal(rBad.status, 400, `/api/report body=${badBody} must return 400`);
+  }
+  console.log('ok /api/report rejects null and non-object JSON bodies with 400');
 } finally {
   globalThis.fetch = oldFetch;
   Date.now = oldNow;

@@ -77,10 +77,12 @@ mkcfg() {
 
 run_local() {  # $1 本地配置文件  $2 日志文件 → stdout 出口 IP
   local ip=""
+  sb_pid=""
   if ! command -v sing-box >/dev/null 2>&1; then
     echo "NO_LOCAL_SINGBOX"
     return 0
   fi
+  trap 'kill "$sb_pid" 2>/dev/null || true' INT TERM
   sing-box run -c "$1" > "$2" 2>&1 & sb_pid=$!
   sleep 3
   ip=$(curl -s -m 15 -x "http://127.0.0.1:${port}" https://api.ipify.org || true)

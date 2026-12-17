@@ -33,13 +33,27 @@ trap 'rm -rf "$workdir"' EXIT
 read -r -s -p "粘贴 Resend API key（以 re_ 开头，不会显示）：" KEY; echo
 [[ "$KEY" == re_* ]] || { echo "看起来不是 Resend 的 key（应以 re_ 开头）" >&2; exit 1; }
 
+curl_cfg_escape() {
+  local v="$1"
+  case "$v" in
+    *$'\n'*|*$'\r'*)
+      echo "错误：凭据或配置值包含换行控制字符，拒绝写入 curl 配置" >&2
+      return 1 ;;
+  esac
+  v="${v//\\/\\\\}"
+  v="${v//\"/\\\"}"
+  printf '%s' "$v"
+}
+
 jq -n --arg from "baxian fleet <${FROM}>" --arg to "$TO" --arg dash "${DASH:+https://${DASH}/}" \
   '{from: $from, to: [$to], subject: "[fleet] 测试邮件：Resend 已接通",
     text: ("这是 scripts/set-fleet-alert-key.sh 发的测试邮件。收到说明 Resend 的 key 和发件域名都没问题。\n" + (if $dash != "" then "\n" + $dash + "\n" else "" end))}' \
   > "$workdir/mail.json"
-resp=$(printf 'header = "Authorization: Bearer %s"\n' "$KEY" \
+esc_key=$(curl_cfg_escape "$KEY") || exit 1
+resp=$(printf 'header = "Authorization: Bearer %s"\n' "$esc_key" \
   | curl -sS -w '\n%{http_code}' -K - https://api.resend.com/emails \
     -H 'content-type: application/json' --data-binary "@${workdir}/mail.json")
+unset esc_key
 code=${resp##*$'\n'}
 [ "$code" = 200 ] || { echo "Resend 拒绝了（HTTP ${code}）：${resp%$'\n'*}" >&2; exit 1; }
 echo "测试邮件已发出，请去 ${TO} 查收（可能在垃圾箱）"
@@ -47,9 +61,10 @@ echo "测试邮件已发出，请去 ${TO} 查收（可能在垃圾箱）"
 CF=$(sops -d --extract '["cloudflare_publish_token"]' secrets/admin.sops.yaml)
 printf '%s' "$KEY" | jq -Rs '{name: "RESEND_API_KEY", text: ., type: "secret_text"}' > "$workdir/secret.json"
 unset KEY
-res=$(printf 'header = "Authorization: Bearer %s"\n' "$CF" \
+esc_cf=$(curl_cfg_escape "$CF") || exit 1
+res=$(printf 'header = "Authorization: Bearer %s"\n' "$esc_cf" \
   | curl -sS -X PUT -K - "https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/workers/scripts/${SCRIPT}/secrets" \
     -H 'content-type: application/json' --data-binary "@${workdir}/secret.json")
-unset CF
+unset CF esc_cf
 jq -e .success >/dev/null <<<"$res" || { echo "存 Worker 变量失败：$(jq -c .errors <<<"$res")" >&2; exit 1; }
 echo "已存为 Worker ${SCRIPT} 的加密变量 RESEND_API_KEY。下一次 Cron（5 分钟内）会发一封「监控已启用」。"

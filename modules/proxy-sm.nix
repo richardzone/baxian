@@ -27,6 +27,8 @@ let
 
   # system-manager 不像 NixOS 提供顶层 assertions 选项，这里显式求值 proxy-lib.nix 的断言；
   # 任一断言失败即在求值期抛出清晰中文错误，阻止生成非法配置或非法 nftables 端口区间。
+  # 注意：必须通过派生属性（configTemplate / configCheck / nftRules）的 builtins.seq 触发，
+  # 绝不能包在 mkIf cfg.enable (...) 顶层属性集外，否则 pushDownProperties 会无限递归。
   assertChecked = lib.foldl'
     (acc: a: if a.assertion then acc else throw "baxian.proxy 配置断言失败：${a.message}")
     true
@@ -39,7 +41,7 @@ let
     (builtins.toJSON (lib'.mkSettings { inherit cfg inbounds activeUsers; })));
 
   # 构建时校验：检查本机专属密钥是否加密且仅有 2 个收件人（admin + 本机），并用假凭据跑 sing-box check。
-  configCheck = pkgs.runCommand "baxian-sing-box-config-check" { nativeBuildInputs = [ pkgs.jq ]; } ''
+  configCheck = builtins.seq assertChecked (pkgs.runCommand "baxian-sing-box-config-check" { nativeBuildInputs = [ pkgs.jq ]; } ''
     ${if hasHostSecrets then ''
       grep -q 'ENC\[' ${hostSecretsFile} || { echo "secrets/hosts/${name}.sops.yaml 没有加密" >&2; exit 1; }
       n=$(grep -c 'recipient: age1' ${hostSecretsFile} || true)
@@ -70,7 +72,7 @@ let
       fi
     ''}
     ${singboxPkg}/bin/sing-box version | head -1 > $out
-  '';
+  '');
 
   secretsFile = ../secrets/secrets.sops.yaml;
   # 运行时从固定 /etc 路径读密文，不把密文 store path 写进 unit：避免改别的机器的密钥导致全 fleet 重启。
@@ -168,7 +170,9 @@ let
   # ── 防火墙与端口跳跃 ────────────────────────────────
   fw = lib'.firewallPorts { inherit cfg inbounds dedicatedList; };
 
-  nftRules = pkgs.writeText "baxian.nft" ''
+  nftRules = builtins.seq assertChecked (pkgs.writeText "baxian.nft" ''
+    table inet baxian
+    delete table inet baxian
     table inet baxian {
       chain input {
         type filter hook input priority 0; policy accept;
@@ -186,14 +190,12 @@ let
       }
       ''}
     }
-  '';
+  '');
 
   hostPorts = {
     tcp = map toString fw.tcp;
     udp = map toString fw.udp
-      ++ map (r: "${toString r.from}-${toString r.to}") fw.udpRanges
-      ++ lib.optional (cfg.protocols.hysteria2 && cfg.hysteria2HopEnd > cfg.hysteria2HopStart)
-           "${toString (cfg.hysteria2HopStart + 1)}-${toString cfg.hysteria2HopEnd}";
+      ++ map (r: "${toString r.from}-${toString r.to}") fw.udpRanges;
   };
 
   egressGuard = pkgs.writeShellApplication {
@@ -207,7 +209,8 @@ let
     udp="${lib.concatStringsSep " " hostPorts.udp}"
 
     fc=/usr/bin/firewall-cmd
-    if [ -x "$fc" ] && ${pkgs.systemd}/bin/systemctl is-active --quiet firewalld; then
+    sc=/usr/bin/systemctl; [ -x "$sc" ] || sc=/bin/systemctl; [ -x "$sc" ] || sc=${pkgs.systemd}/bin/systemctl
+    if [ -x "$fc" ] && "$sc" is-active --quiet firewalld; then
       for p in $(for x in $tcp; do echo "$x/tcp"; done) $(for x in $udp; do echo "$x/udp"; done); do
         "$fc" --query-port="$p" >/dev/null 2>&1 || "$fc" --add-port="$p" >/dev/null
         "$fc" --permanent --query-port="$p" >/dev/null 2>&1 || "$fc" --permanent --add-port="$p" >/dev/null
@@ -233,7 +236,7 @@ in
 {
   imports = [ ./proxy-options.nix ];
 
-  config = mkIf cfg.enable (assert assertChecked; {
+  config = mkIf cfg.enable {
 
     environment.systemPackages = [ singboxPkg renderConfig ]
       ++ lib.optional cfg.stats.enable pkgs.grpcurl;
@@ -264,7 +267,7 @@ in
         Type = "oneshot";
         RemainAfterExit = true;
         ExecStartPre = "-${pkgs.kmod}/bin/modprobe tcp_bbr";
-        ExecStart = "${pkgs.procps}/bin/sysctl -p /etc/baxian/sysctl.conf";
+        ExecStart = "${pkgs.procps}/bin/sysctl -p -e /etc/baxian/sysctl.conf";
       };
     };
 
@@ -357,5 +360,5 @@ in
         MaxRetentionSec=${toString cfg.auditRetentionDays}day
       '';
     };
-  });
+  };
 }

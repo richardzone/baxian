@@ -50,8 +50,8 @@ workdir=$(mktemp -d)
 trap 'rm -rf "$workdir"' EXIT
 
 admin_json=$(sops -d --output-type json secrets/admin.sops.yaml)
-TOKEN=$(jq -er '.subscription_token | select(type == "string" and length >= 32)' <<<"$admin_json") \
-  || { echo "secrets/admin.sops.yaml 的 subscription_token 缺失或短于 32 位，不发布" >&2; exit 1; }
+TOKEN=$(jq -er '.subscription_token | select(type == "string" and test("^[A-Za-z0-9_-]{32,}$"))' <<<"$admin_json") \
+  || { echo "secrets/admin.sops.yaml 的 subscription_token 缺失、短于 32 位或包含非法字符（仅允许字母、数字、_、-），不发布" >&2; exit 1; }
 CF=$(jq -er '.cloudflare_publish_token | select(type == "string" and length > 0)' <<<"$admin_json") \
   || { echo "secrets/admin.sops.yaml 缺少 cloudflare_publish_token" >&2; exit 1; }
 unset admin_json
@@ -113,8 +113,22 @@ Path(meta_path).write_text(json.dumps(meta, separators=(",", ":")), encoding="ut
 ' "$out/sing-box.json" "$out/clash.yaml" "$out/uris.txt" "$metafile"
 echo "订阅分段：$(jq -r '[.bindings[].name] | join(" ")' "$metafile")"
 
+curl_cfg_escape() {
+  local v="$1"
+  case "$v" in
+    *$'\n'*|*$'\r'*)
+      echo "错误：凭据或配置值包含换行控制字符，拒绝写入 curl 配置" >&2
+      return 1 ;;
+  esac
+  v="${v//\\/\\\\}"
+  v="${v//\"/\\\"}"
+  printf '%s' "$v"
+}
+
 api() {
-  printf 'header = "Authorization: Bearer %s"\n' "$CF" | curl -sS -K - "$@"
+  local esc
+  esc=$(curl_cfg_escape "$CF") || return 1
+  printf 'header = "Authorization: Bearer %s"\n' "$esc" | curl -sS -K - "$@"
 }
 
 res=$(api -X PUT "https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/workers/scripts/${SCRIPT}" \
@@ -134,12 +148,14 @@ echo "已绑定 https://${HOSTNAME}"
 sleep 5
 for kind in singbox clash uris; do
   code=""
+  esc_url=$(curl_cfg_escape "https://${HOSTNAME}/${TOKEN}/${kind}") || exit 1
   for _ in 1 2 3 4 5 6; do
-    code=$(printf 'url = "https://%s/%s/%s"\n' "$HOSTNAME" "$TOKEN" "$kind" \
+    code=$(printf 'url = "%s"\n' "$esc_url" \
       | curl -s -o /dev/null -m 20 -w '%{http_code}' -K - || true)
     [ -n "$code" ] && [ "$code" != "000" ] && break
     sleep 10
   done
+  unset esc_url
   echo "  ${kind}: HTTP ${code}"
   [ "$code" = "200" ] || { echo "线上自检失败：${kind} 返回 HTTP ${code:-空}（应为 200）" >&2; exit 1; }
 done
@@ -148,8 +164,10 @@ echo "  错误 token: HTTP ${code}（应为 404）"
 [ "$code" = "404" ] || { echo "线上自检失败：错误 token 返回 HTTP ${code:-空}（必须为 404）" >&2; exit 1; }
 
 t="$workdir/live-singbox.json"
-printf 'url = "https://%s/%s/singbox"\n' "$HOSTNAME" "$TOKEN" \
-  | curl -sf -m 20 -K - -o "$t" || { echo "拉取线上 singbox 订阅失败" >&2; exit 1; }
+esc_url=$(curl_cfg_escape "https://${HOSTNAME}/${TOKEN}/singbox") || exit 1
+printf 'url = "%s"\n' "$esc_url" \
+  | curl -sf -m 20 -K - -o "$t" || { unset esc_url; echo "拉取线上 singbox 订阅失败" >&2; exit 1; }
+unset esc_url
 if command -v sing-box >/dev/null 2>&1; then
   sing-box check -c "$t" 2>/dev/null || { echo "线上 singbox 订阅校验失败" >&2; exit 1; }
 fi

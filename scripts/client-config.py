@@ -53,9 +53,11 @@ def nix_attrs(path):
     attrs = {}
     for m in re.finditer(r'(\w+)\s*=\s*"((?:\\.|[^"\\])*)"\s*;', text):
         attrs[m.group(1)] = _unescape_nix_str(m.group(2))
-    for m in re.finditer(r"(\w+)\s*=\s*(\d+)\s*;", text):
+    # 先把字符串字面量替换为空串再匹配数字和布尔，避免字符串内容（如 tag = "SG #1; reality = false;"）误覆盖属性
+    text_no_str = re.sub(r'"(?:\\.|[^"\\])*"', '""', text)
+    for m in re.finditer(r"(\w+)\s*=\s*(\d+)\s*;", text_no_str):
         attrs.setdefault(m.group(1), int(m.group(2)))
-    for m in re.finditer(r"(\w+)\s*=\s*(true|false)\s*;", text):
+    for m in re.finditer(r"(\w+)\s*=\s*(true|false)\s*;", text_no_str):
         attrs.setdefault(m.group(1), m.group(2) == "true")
     return attrs
 
@@ -240,10 +242,15 @@ def enc(s):
     return urllib.parse.quote(str(s), safe="")
 
 
-def build_links(user, uperm, hosts, secrets, users=None):
+def get_user_creds(user, secrets):
     creds = (secrets.get("users") or {}).get(user)
-    if not creds:
-        sys.exit(f"secrets 里没有用户 {user} 的凭据。先跑 ./scripts/keygen.sh --user {user}")
+    if not isinstance(creds, dict) or not creds:
+        raise ValueError(f"secrets 里没有用户 {user} 的凭据。先跑 ./scripts/keygen.sh --user {user}")
+    return creds
+
+
+def build_links(user, uperm, hosts, secrets, users=None):
+    creds = get_user_creds(user, secrets)
 
     lines = [
         "# " + "═" * 56,
@@ -252,55 +259,61 @@ def build_links(user, uperm, hosts, secrets, users=None):
         "# " + "═" * 56,
     ]
     dedicated_idx = dedicated_index(user, uperm, users)
+    link_count = 0
 
     for hname, h in hosts.items():
         host_sec = (secrets.get("hosts") or {}).get(hname, {})
         obfs = host_sec.get("hysteria2_obfs", "")
-        lines.append(f"\n# ── {h['tag']} ──")
+        host_lines = []
 
         if uperm["dedicated"]:
             port = h["dedicated_base"] + dedicated_idx
             pw = creds.get("hysteria2_password", "")
-            lines.append(
+            host_lines.append(
                 f"hysteria2://{enc(pw)}@{h['domain']}:{port}"
                 f"?sni={h['domain']}&obfs=salamander&obfs-password={enc(obfs)}"
                 f"#{enc('[HY2] ' + h['tag'])}"
             )
-            continue
-
-        if allowed(uperm, h, "reality") and h["public_key"]:
-            lines.append(
-                f"vless://{creds['vless_uuid']}@{h['domain']}:{h['reality_port']}"
-                f"?encryption=none&flow=xtls-rprx-vision&security=reality"
-                f"&sni={h['handshake']}&fp=chrome&pbk={h['public_key']}"
-                f"&sid={h['short_id']}&type=tcp"
-                f"#{enc('[REALITY] ' + h['tag'])}"
-            )
-        if allowed(uperm, h, "hysteria2"):
-            lines.append(
-                f"hysteria2://{enc(creds['hysteria2_password'])}@{h['domain']}:{h['hy2_port']}"
-                f"?sni={h['domain']}&obfs=salamander&obfs-password={enc(obfs)}"
-                f"&mport={h['hop_start']}-{h['hop_end']}"
-                f"#{enc('[HY2] ' + h['tag'])}"
-            )
-        if allowed(uperm, h, "tuic"):
-            lines.append(
-                f"tuic://{creds['tuic_uuid']}:{enc(creds['tuic_password'])}"
-                f"@{h['domain']}:{h['tuic_port']}"
-                f"?congestion_control=bbr&alpn=h3&sni={h['domain']}&udp_relay_mode=native"
-                f"#{enc('[TUIC] ' + h['tag'])}"
-            )
-        if allowed(uperm, h, "naive") and creds.get("naive_password"):
-            lines.append(
-                f"naive+quic://{user}:{enc(creds['naive_password'])}"
-                f"@{h['domain']}:{h['naive_port']}"
-                f"#{enc('[Naive] ' + h['tag'])}"
-            )
+        else:
+            if allowed(uperm, h, "reality") and h["public_key"]:
+                host_lines.append(
+                    f"vless://{creds['vless_uuid']}@{h['domain']}:{h['reality_port']}"
+                    f"?encryption=none&flow=xtls-rprx-vision&security=reality"
+                    f"&sni={h['handshake']}&fp=chrome&pbk={h['public_key']}"
+                    f"&sid={h['short_id']}&type=tcp"
+                    f"#{enc('[REALITY] ' + h['tag'])}"
+                )
+            if allowed(uperm, h, "hysteria2"):
+                host_lines.append(
+                    f"hysteria2://{enc(creds['hysteria2_password'])}@{h['domain']}:{h['hy2_port']}"
+                    f"?sni={h['domain']}&obfs=salamander&obfs-password={enc(obfs)}"
+                    f"&mport={h['hop_start']}-{h['hop_end']}"
+                    f"#{enc('[HY2] ' + h['tag'])}"
+                )
+            if allowed(uperm, h, "tuic"):
+                host_lines.append(
+                    f"tuic://{creds['tuic_uuid']}:{enc(creds['tuic_password'])}"
+                    f"@{h['domain']}:{h['tuic_port']}"
+                    f"?congestion_control=bbr&alpn=h3&sni={h['domain']}&udp_relay_mode=native"
+                    f"#{enc('[TUIC] ' + h['tag'])}"
+                )
+            if allowed(uperm, h, "naive") and creds.get("naive_password"):
+                host_lines.append(
+                    f"naive+quic://{user}:{enc(creds['naive_password'])}"
+                    f"@{h['domain']}:{h['naive_port']}"
+                    f"#{enc('[Naive] ' + h['tag'])}"
+                )
+        if host_lines:
+            lines.append(f"\n# ── {h['tag']} ──")
+            lines.extend(host_lines)
+            link_count += len(host_lines)
+    if link_count == 0:
+        raise ValueError(f"用户 {user} 与当前节点没有可用的公共协议出站（请检查 modules/users.nix 与 hosts-sm/*.nix 的协议配置）")
     return "\n".join(lines) + "\n"
 
 
 def build_singbox(user, uperm, hosts, secrets, users=None):
-    creds = (secrets.get("users") or {}).get(user, {})
+    creds = get_user_creds(user, secrets)
     outbounds, tags = [], []
     dedicated_idx = dedicated_index(user, uperm, users)
 
@@ -369,6 +382,9 @@ def build_singbox(user, uperm, hosts, secrets, users=None):
                 "tls": {"enabled": True, "server_name": h["domain"], "alpn": ["h3"]},
             })
             tags.append(t)
+
+    if not outbounds:
+        raise ValueError(f"用户 {user} 与当前节点没有可用的 sing-box 出站（请检查协议交集与凭据）")
 
     sel = "🚀 节点选择"
     auto = "♻️ 自动选择"
@@ -463,7 +479,7 @@ def _scalar(x):
 
 
 def build_clash(user, uperm, hosts, secrets, users=None):
-    creds = (secrets.get("users") or {}).get(user, {})
+    creds = get_user_creds(user, secrets)
     dedicated_idx = dedicated_index(user, uperm, users)
     proxies = []
     for hname, h in hosts.items():
@@ -477,7 +493,7 @@ def build_clash(user, uperm, hosts, secrets, users=None):
                 "sni": h["domain"], "alpn": ["h3"],
             })
             continue
-        if allowed(uperm, h, "reality"):
+        if allowed(uperm, h, "reality") and h["public_key"]:
             proxies.append({
                 "name": f"[REALITY] {h['tag']}", "type": "vless",
                 "server": h["domain"], "port": h["reality_port"],
@@ -503,6 +519,8 @@ def build_clash(user, uperm, hosts, secrets, users=None):
                 "congestion-controller": "bbr", "udp-relay-mode": "native",
                 "sni": h["domain"], "alpn": ["h3"],
             })
+    if not proxies:
+        raise ValueError(f"用户 {user} 与当前节点没有可用的 Clash 代理出站（Clash 配置不含 naive 协议，不生成空 url-test 组）")
     names = [p["name"] for p in proxies]
     sel, auto = "🚀 节点选择", "♻️ 自动选择"
     cfg = {
@@ -564,6 +582,32 @@ def main():
         print(f"⚠️  {user} 当前 enable = false，配置仍会生成但服务端不会放行", file=sys.stderr)
 
     secrets = load_secrets()
+    try:
+        get_user_creds(user, secrets)
+    except ValueError as e:
+        sys.exit(str(e))
+
+    rendered = []
+    try:
+        if args.format in ("all", "links"):
+            rendered.append(("links.txt", build_links(user, uperm, hosts, secrets, users)))
+        if args.format in ("all", "singbox"):
+            rendered.append((
+                "sing-box.json",
+                json.dumps(build_singbox(user, uperm, hosts, secrets, users), indent=2, ensure_ascii=False),
+            ))
+        if args.format in ("all", "clash"):
+            try:
+                rendered.append(("clash.yaml", build_clash(user, uperm, hosts, secrets, users)))
+            except ValueError as e:
+                if args.format == "clash":
+                    raise
+                print(f"⚠️  跳过 clash.yaml：{e}", file=sys.stderr)
+        if args.format in ("all", "uris"):
+            rendered.append(("uris.txt", build_uris(user, uperm, hosts, secrets, users)))
+    except ValueError as e:
+        sys.exit(str(e))
+
     outdir = Path(args.out_dir) if args.out_dir else REPO / "build" / user
     created = not outdir.exists()
     outdir.mkdir(parents=True, exist_ok=True)
@@ -571,25 +615,9 @@ def main():
         outdir.chmod(0o700)
 
     written = []
-    if args.format in ("all", "links"):
-        p = outdir / "links.txt"
-        p.write_text(build_links(user, uperm, hosts, secrets, users), encoding="utf-8")
-        p.chmod(0o600)
-        written.append(p)
-    if args.format in ("all", "singbox"):
-        p = outdir / "sing-box.json"
-        p.write_text(json.dumps(build_singbox(user, uperm, hosts, secrets, users),
-                                indent=2, ensure_ascii=False), encoding="utf-8")
-        p.chmod(0o600)
-        written.append(p)
-    if args.format in ("all", "clash"):
-        p = outdir / "clash.yaml"
-        p.write_text(build_clash(user, uperm, hosts, secrets, users), encoding="utf-8")
-        p.chmod(0o600)
-        written.append(p)
-    if args.format in ("all", "uris"):
-        p = outdir / "uris.txt"
-        p.write_text(build_uris(user, uperm, hosts, secrets, users), encoding="utf-8")
+    for filename, content in rendered:
+        p = outdir / filename
+        p.write_text(content, encoding="utf-8")
         p.chmod(0o600)
         written.append(p)
 

@@ -49,6 +49,10 @@ if [ "$host" = "admin" ]; then
   echo "错误：主机名不能为「admin」（会与 .sops.yaml 中的 &admin 锚点冲突）" >&2
   exit 1
 fi
+if [ -n "$ssh_target" ] && ! printf '%s\n' "$ssh_target" | grep -Eq '^[^[:space:]@]+@[^[:space:]@]+$'; then
+  echo "错误：--ssh 参数「${ssh_target}」格式不合法，必须为 user@host（含 @ 且两侧非空、无空白）" >&2
+  exit 1
+fi
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO"
@@ -113,6 +117,13 @@ import sys
 
 P = (1 << 255) - 19
 D = (-121665 * pow(121666, P - 2, P)) % P
+LOW_ORDER_U = {
+    0,
+    1,
+    325606250916557431795983626356110631294008115727848805560023387167927233504,
+    39382357235489614581723060781553021112529911719440698176882885853963445705823,
+    P - 1,
+}
 BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 
 
@@ -168,9 +179,13 @@ def ssh_ed25519_to_age(line: str) -> str:
         raise ValueError("Ed25519 公钥 y 坐标无效")
     y2 = (y * y) % P
     x2 = ((y2 - 1) * pow((D * y2 + 1) % P, P - 2, P)) % P
+    if x2 == 0 and (ed_pub[31] & 0x80):
+        raise ValueError("Ed25519 公钥非规范编码")
     if x2 != 0 and pow(x2, (P - 1) // 2, P) != 1:
         raise ValueError("Ed25519 公钥点不在曲线上")
     u = ((1 + y) * pow((1 - y) % P, P - 2, P)) % P
+    if u in LOW_ORDER_U:
+        raise ValueError("Ed25519 公钥对应 X25519 低阶点")
     return _bech32_encode("age", u.to_bytes(32, "little"))
 
 
@@ -236,11 +251,16 @@ if s != orig:
     p.write_text(s, encoding="utf-8")
 PY
 
-sops updatekeys -y secrets/secrets.sops.yaml >/dev/null 2>&1
+if ! sops_err=$(sops updatekeys -y secrets/secrets.sops.yaml 2>&1); then
+  log "secrets/secrets.sops.yaml 更新收件人失败：${sops_err}"
+  exit 1
+fi
 log "secrets/secrets.sops.yaml 已按 .sops.yaml 更新收件人"
 if [ -f "secrets/hosts/${host}.sops.yaml" ]; then
-  sops updatekeys -y "secrets/hosts/${host}.sops.yaml" >/dev/null 2>&1 \
-    || { log "secrets/hosts/${host}.sops.yaml 更新收件人失败；修好后重跑 --rekey"; exit 1; }
+  if ! sops_err=$(sops updatekeys -y "secrets/hosts/${host}.sops.yaml" 2>&1); then
+    log "secrets/hosts/${host}.sops.yaml 更新收件人失败；修好后重跑 --rekey：${sops_err}"
+    exit 1
+  fi
   log "secrets/hosts/${host}.sops.yaml 已按 .sops.yaml 更新收件人（admin、${host}）"
 fi
 
@@ -474,7 +494,7 @@ fi
 os_pretty=$(ssh -n "$host" '. /etc/os-release; echo "$PRETTY_NAME"')
 ram_gb=$(ssh -n "$host" "awk '/^MemTotal:/{printf \"%.2f\", \$2/1048576}' /proc/meminfo" 2>/dev/null || echo "")
 cpu_n=$(ssh -n "$host" "nproc" 2>/dev/null || echo "")
-disk_gb=$(ssh -n "$host" "df -BG / | awk 'NR==2{sub(\"G\",\"\",\$2); print \$2}'" 2>/dev/null || echo "")
+disk_gb=$(ssh -n "$host" "df -P -BG / | awk 'NR==2{sub(\"G\",\"\",\$2); print \$2}'" 2>/dev/null || echo "")
 
 added=$(python3 - "$host" "$system" "$domain" "$os_pretty" "$ram_gb" "$cpu_n" "$disk_gb" <<'PY'
 import datetime, re, sys

@@ -85,6 +85,19 @@ class Canary(unittest.TestCase):
         _, order, _, _ = run(["arm-builder", "x86-builder"])
         self.assertEqual(order[0], "arm-builder")
 
+    def test_report_survives_unmatched_status_line_under_pipefail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "pairs").write_text("node1 /nix/store/x-node1\n")
+            Path(tmp, "plan").write_text("node1 /nix/store/x-node1 todo\n")
+            stubs = STUBS.replace(
+                'echo "[x] $1 sing-box 正常运行（test）" > "$TMP/$1.log"',
+                'echo "[x] $1 ok without known keyword" > "$TMP/$1.log"',
+            )
+            script = stubs + 'pairs_file="$TMP/pairs"; plan_file="$TMP/plan"\nhosts=(node1)\n' + segment()
+            r = subprocess.run([BASH, "-c", script], env=dict(os.environ, TMP=tmp), text=True, capture_output=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertRegex(r.stdout + r.stderr, r"✅ node1 ")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

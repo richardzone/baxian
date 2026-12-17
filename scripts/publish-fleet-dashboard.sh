@@ -89,12 +89,30 @@ python3 scripts/fleet-dashboard.py --out "$site"
 node scripts/test-fleet-sshsig.mjs >/dev/null || { echo "验签自测没过，不发布" >&2; exit 1; }
 
 CF=$(sops -d --extract '["cloudflare_publish_token"]' secrets/admin.sops.yaml)
-api() { printf 'header = "Authorization: Bearer %s"\n' "$CF" | curl -sS -K - "$@"; }
+curl_cfg_escape() {
+  local v="$1"
+  case "$v" in
+    *$'\n'*|*$'\r'*)
+      echo "错误：凭据或配置值包含换行控制字符，拒绝写入 curl 配置" >&2
+      return 1 ;;
+  esac
+  v="${v//\\/\\\\}"
+  v="${v//\"/\\\"}"
+  printf '%s' "$v"
+}
+api() {
+  local esc
+  esc=$(curl_cfg_escape "$CF") || return 1
+  printf 'header = "Authorization: Bearer %s"\n' "$esc" | curl -sS -K - "$@"
+}
 ok() { jq -e .success >/dev/null <<<"$1"; }
 
 # ── 先确认 Access 在挡着页面域名 ─────────────────────────
 probe() {
-  local ip; ip=$(dig +short "$1" A @1.1.1.1 2>/dev/null | grep -E '^[0-9.]+$' | head -1)
+  local ip=""
+  ip=$(dig +short +time=3 +tries=1 "$1" A @1.1.1.1 2>/dev/null | grep -E '^[0-9.]+$' | head -1 || true)
+  [ -n "$ip" ] || ip=$(dig +short +time=3 +tries=1 "$1" A @8.8.8.8 2>/dev/null | grep -E '^[0-9.]+$' | head -1 || true)
+  [ -n "$ip" ] || ip=$(dig +short +time=3 +tries=1 "$1" A 2>/dev/null | grep -E '^[0-9.]+$' | head -1 || true)
   [ -n "$ip" ] || { echo "000 "; return; }
   curl -s -o /dev/null -m 20 --resolve "$1:443:${ip}" -w '%{http_code} %{redirect_url}' "https://$1${2:-/}" || true
 }
@@ -167,9 +185,15 @@ for _ in 1 2 3 4 5 6; do
 done
 echo "  页面未登录访问：${loc%%\?*}"
 case "$loc" in "302 ${ACCESS_TEAM}/cdn-cgi/access/login"*) ;; *) echo "⚠️  Access 没有挡住 ${HOSTNAME}（返回 ${loc:-空}），立即检查！" >&2; exit 1 ;; esac
+code=""
 for _ in 1 2 3 4 5 6; do
   code=$(probe "$INGEST" /)
-  [ "${code%% *}" != "000" ] && break; sleep 10
+  [ -n "$code" ] && [ "${code%% *}" != "000" ] && break
+  sleep 10
 done
-echo "  上报域名 GET /：${code%% *}（应为 404，页面不在这个域名上）"
-case "${code%% *}" in 404|000) ;; *) echo "⚠️  ${INGEST} 上 GET / 不是 404，检查 Worker 路由！" >&2; exit 1 ;; esac
+ingest_code="${code%% *}"
+echo "  上报域名 GET /：${ingest_code:-空}（应为 404，页面不在这个域名上）"
+case "$ingest_code" in
+  404) ;;
+  *) echo "⚠️  ${INGEST} 上 GET / 返回 ${ingest_code:-空}（必须为 404），检查 Worker 路由或 DNS！" >&2; exit 1 ;;
+esac

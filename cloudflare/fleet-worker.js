@@ -126,6 +126,9 @@ async function handleReport(request, env) {
   } catch {
     return text("bad json", 400);
   }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return text("bad json", 400);
+  }
   const host = (INVENTORY.hosts || []).find((h) => h.name === payload.host);
   if (!host || !host.host_key) return text("unknown host", 403);
   let ok = false;

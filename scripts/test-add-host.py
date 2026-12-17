@@ -117,6 +117,62 @@ class AddHostTests(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("admin", p.stderr)
 
+    def test_invalid_ssh_target_rejected(self):
+        for bad_ssh in ("203.0.113.10", "@203.0.113.10", "ubuntu@", "a b@203.0.113.10", "u@h@extra"):
+            with self.subTest(ssh=bad_ssh):
+                p = subprocess.run(
+                    [BASH, str(ADD_HOST_SH), "node1", "--ssh", bad_ssh, "--key", "~/.ssh/id_ed25519"],
+                    capture_output=True, text=True, timeout=15,
+                )
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn("user@host", p.stderr)
+
+    def test_init_rejects_invalid_domain(self):
+        init_sh = ROOT / "scripts/init.sh"
+        for bad_domain in ("https://myproxy.invalid", "http://myproxy.invalid", "my proxy.invalid", "myproxy.invalid/path"):
+            with self.subTest(domain=bad_domain):
+                p = subprocess.run(
+                    [BASH, str(init_sh), "--domain", bad_domain, "--email", "ops@myproxy.invalid", "--user", "alice", "--non-interactive"],
+                    capture_output=True, text=True, timeout=15,
+                )
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn("根域名", p.stderr)
+
+    def test_ed25519_rejects_non_canonical_and_low_order_points(self):
+        ssh_ed25519_to_age, _ = load_embedded_converter()
+        p = (1 << 255) - 19
+
+        def wrap_ed_pub(raw32: bytes) -> str:
+            blob = b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + raw32
+            return "ssh-ed25519 " + base64.b64encode(blob).decode("ascii")
+
+        # 1) 非规范编码：(x=0, y=-1=P-1, sign=1)
+        non_canon = bytearray((p - 1).to_bytes(32, "little"))
+        non_canon[31] |= 0x80
+        with self.assertRaisesRegex(ValueError, "非规范编码"):
+            ssh_ed25519_to_age(wrap_ed_pub(bytes(non_canon)))
+
+        # 2) order-2 低阶点：(x=0, y=-1=P-1, sign=0) -> u = 0
+        order2 = (p - 1).to_bytes(32, "little")
+        with self.assertRaisesRegex(ValueError, "低阶点"):
+            ssh_ed25519_to_age(wrap_ed_pub(order2))
+
+        # 3) order-4 低阶点：(y=0, sign=0/1) -> u = 1
+        for sign in (0, 0x80):
+            order4 = bytearray(32)
+            order4[31] |= sign
+            with self.subTest(order="4", sign=sign), self.assertRaisesRegex(ValueError, "低阶点"):
+                ssh_ed25519_to_age(wrap_ed_pub(bytes(order4)))
+
+        # 4) order-8 低阶点（其余 2 个有限 y 对应的 X25519 低阶 u）
+        for u in (
+            325606250916557431795983626356110631294008115727848805560023387167927233504,
+            39382357235489614581723060781553021112529911719440698176882885853963445705823,
+        ):
+            y = ((u - 1) * pow((u + 1) % p, p - 2, p)) % p
+            with self.subTest(order="8", u=u), self.assertRaisesRegex(ValueError, "低阶点"):
+                ssh_ed25519_to_age(wrap_ed_pub(y.to_bytes(32, "little")))
+
     @unittest.skipUnless(
         all(shutil.which(c) for c in ("ssh-keygen", "age", "age-keygen")),
         "需要 ssh-keygen / age / age-keygen",
@@ -169,8 +225,8 @@ class AddHostTests(unittest.TestCase):
                 ssh_ed25519_to_age(bad)
 
     @unittest.skipUnless(
-        all(shutil.which(c) for c in ("ssh-keygen", "sops", "age-keygen", "jq", "openssl", "uuidgen")),
-        "需要 ssh-keygen / sops / age-keygen / jq / openssl / uuidgen",
+        all(shutil.which(c) for c in ("ssh-keygen", "sops", "age-keygen", "jq", "openssl")),
+        "需要 ssh-keygen / sops / age-keygen / jq / openssl",
     )
     def test_add_host_empty_fleet_then_rekey_with_mock_ssh(self):
         _, bech32_encode = load_embedded_converter()
@@ -238,7 +294,7 @@ case "$cmd" in
   *"os-release"*) echo 'Ubuntu 24.04 LTS' ;;
   *"MemTotal"*) echo '0.95' ;;
   *"nproc"*) echo '1' ;;
-  *"df -BG"*) echo '20' ;;
+  *"df -P -BG"*) echo '20' ;;
   *) exit 0 ;;
 esac
 ''',

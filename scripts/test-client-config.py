@@ -131,7 +131,7 @@ class ClientConfigTests(unittest.TestCase):
             p.write_text(
                 '{ ... }: {\n'
                 '  baxian.proxy = {\n'
-                '    tag = "SG #1 \\"vip\\" \\${x} \\\\ node"; # trailing comment\n'
+                '    tag = "SG #1 \\"vip\\" \\${x} \\\\ node; reality = false; realityPort = 999;"; # trailing comment\n'
                 '    realityPort = 443; # inline comment\n'
                 '    tuic = false;\n'
                 '  };\n'
@@ -139,9 +139,69 @@ class ClientConfigTests(unittest.TestCase):
                 encoding="utf-8",
             )
             attrs = cc.nix_attrs(p)
-            self.assertEqual(attrs["tag"], 'SG #1 "vip" ${x} \\ node')
+            self.assertEqual(attrs["tag"], 'SG #1 "vip" ${x} \\ node; reality = false; realityPort = 999;')
             self.assertEqual(attrs["realityPort"], 443)
+            self.assertNotIn("reality", attrs)
             self.assertFalse(attrs["tuic"])
+
+    def test_missing_user_creds_rejected_for_all_formats(self):
+        self.secrets["users"].pop("shared")
+        for kind in ("links", "uris", "singbox", "clash"):
+            with self.subTest(build=kind), self.assertRaisesRegex(ValueError, "凭据"):
+                self.build(kind, "shared")
+        for fmt in ("all", "links", "singbox", "clash", "uris"):
+            with self.subTest(cli_format=fmt), tempfile.TemporaryDirectory() as tmp, \
+                    patch.object(cc, "REPO", Path(tmp)), \
+                    patch.object(cc, "load_hosts", return_value=self.hosts), \
+                    patch.object(cc, "deployed", return_value=True), \
+                    patch.object(cc, "load_users", return_value=self.users), \
+                    patch.object(cc, "load_secrets", return_value=self.secrets), \
+                    patch.object(sys, "argv", ["client-config.py", "shared", "--format", fmt]), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    cc.main()
+                self.assertFalse((Path(tmp) / "build").exists())
+
+    def test_empty_outbounds_and_naive_only_clash_rejected(self):
+        # 1) 用户协议与节点协议完全无交集：所有格式都应拒绝，不生成空 url-test
+        self.users["shared"]["protocols"] = ["tuic"]
+        for h in self.hosts.values():
+            h["protocols"] = {"reality", "hysteria2"}
+        for kind in ("links", "uris", "singbox", "clash"):
+            with self.subTest(no_overlap=kind), self.assertRaises(ValueError):
+                self.build(kind, "shared")
+
+        # 2) 仅开 naive 时：singbox/links 正常，clash 明确报错；--format all 跳过 clash.yaml 不写非法空组
+        self.users["shared"]["protocols"] = ["naive"]
+        for h in self.hosts.values():
+            h["protocols"] = {"naive"}
+        self.assertTrue(self.build("singbox", "shared")["outbounds"])
+        with self.assertRaisesRegex(ValueError, "Clash"):
+            self.build("clash", "shared")
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(cc, "REPO", Path(tmp)), \
+                patch.object(cc, "load_hosts", return_value=self.hosts), \
+                patch.object(cc, "deployed", return_value=True), \
+                patch.object(cc, "load_users", return_value=self.users), \
+                patch.object(cc, "load_secrets", return_value=self.secrets):
+            with patch.object(sys, "argv", ["client-config.py", "shared", "--format", "clash"]), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    cc.main()
+            self.assertFalse((Path(tmp) / "build").exists())
+
+            err_buf = io.StringIO()
+            with patch.object(sys, "argv", ["client-config.py", "shared", "--format", "all"]), \
+                    contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(err_buf):
+                cc.main()
+            outdir = Path(tmp) / "build/shared"
+            self.assertTrue((outdir / "sing-box.json").exists())
+            self.assertTrue((outdir / "links.txt").exists())
+            self.assertTrue((outdir / "uris.txt").exists())
+            self.assertFalse((outdir / "clash.yaml").exists())
+            self.assertIn("跳过 clash.yaml", err_buf.getvalue())
 
     def test_sops_json_falls_back_to_default_age_key_file(self):
         with tempfile.TemporaryDirectory() as tmp:
