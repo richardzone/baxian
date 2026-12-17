@@ -1,0 +1,37 @@
+# SOPS 加密规则模板
+#
+# 运行 `./scripts/init.sh` 会自动生成真实可用的 `.sops.yaml`（把下面的占位符替换成你本机的 age 公钥）。
+# 也可以手动复制本文件为 `.sops.yaml` 并替换 admin 公钥。
+#
+# admin 私钥默认在 ~/.config/sops/age/keys.txt —— 请务必备份到密码管理器（1Password / Bitwarden）。
+# 丢了 admin 私钥就再也解不开 secrets；每台服务器的私钥由其 SSH host key 派生，无需备份。
+#
+# 新增机器：运行 `./scripts/add-host.sh <host> ...`，脚本会自动：
+#   1. 在 keys 段登记 &<host> 的 age 公钥；
+#   2. 在通用规则前面插入 secrets/hosts/<host>.sops.yaml 的专属规则（仅 *admin 和 *<host>）；
+#   3. 把 *<host> 加入底部的通用规则（共享用户凭据）；
+#   4. 执行 sops updatekeys。
+
+keys:
+  - &admin  REPLACE_WITH_YOUR_ADMIN_AGE_PUBLIC_KEY
+
+creation_rules:
+  # 仅 admin 能解：订阅 token、Cloudflare 发布 token 等管理凭据。
+  # 节点不需要也不应该读到这些内容 —— 必须写在通用规则前面（sops 取第一条匹配的规则）。
+  - path_regex: secrets/admin\.sops\.ya?ml$
+    key_groups:
+      - age:
+          - *admin
+
+  # 每台机器自己的密钥由 scripts/add-host.sh 自动插在这里：
+  # - path_regex: secrets/hosts/<host>\.sops\.ya?ml$
+  #   key_groups:
+  #     - age:
+  #         - *admin
+  #         - *<host>
+
+  # 共享：用户凭据（所有节点都能解，每个用户一套独立凭据）。
+  - path_regex: secrets/.*\.sops\.ya?ml$
+    key_groups:
+      - age:
+          - *admin

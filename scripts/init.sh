@@ -1,0 +1,208 @@
+#!/usr/bin/env bash
+#
+# 初始化 baxian-starter 仓库（幂等，支持交互式与非交互式参数）。
+#
+#   ./scripts/init.sh --domain myproxy.net --email me@myproxy.net --user alice
+#   ./scripts/init.sh                          # 交互式引导输入
+#
+# 做的事：
+#   1. 检查本机依赖（sops、age / age-keygen、jq、openssl、python3、uuidgen）
+#   2. 检查或生成 admin age 密钥（~/.config/sops/age/keys.txt），绝不打印私钥
+#   3. 更新 fleet.yaml 的 site.base_domain / site.acme_email / site.default_user 并同步 fleet.json
+#   4. 同步 modules/users.nix 中的主用户名
+#   5. 生成 .sops.yaml（登记 *admin 公钥）
+#   6. 如 secrets/secrets.sops.yaml 不存在，则在内存中生成主用户随机凭据并直接 SOPS 加密落盘
+#
+# 重复运行不会覆盖已有的 age 密钥或已加密的 secrets/secrets.sops.yaml。
+
+set -euo pipefail
+
+usage="用法: init.sh [--domain <根域名>] [--email <ACME邮箱>] [--user <主用户名>] [--age-key <路径>] [--non-interactive]"
+base_domain=""
+acme_email=""
+default_user=""
+age_key="${SOPS_AGE_KEY_FILE:-$HOME/.config/sops/age/keys.txt}"
+non_interactive=0
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --domain) base_domain="${2:?--domain 需要域名}"; shift 2 ;;
+    --email) acme_email="${2:?--email 需要邮箱}"; shift 2 ;;
+    --user) default_user="${2:?--user 需要用户名}"; shift 2 ;;
+    --age-key) age_key="${2:?--age-key 需要路径}"; shift 2 ;;
+    --non-interactive) non_interactive=1; shift ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    *) echo "未知参数: $1（$usage）" >&2; exit 1 ;;
+  esac
+done
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO"
+umask 077
+log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" >&2; }
+
+# ── 1. 检查本机工具 ───────────────────────────────────────
+missing=()
+for c in sops age-keygen jq openssl python3 uuidgen; do
+  command -v "$c" >/dev/null 2>&1 || missing+=("$c")
+done
+if [ ${#missing[@]} -gt 0 ]; then
+  log "缺少必要工具：${missing[*]}"
+  log "macOS 可运行：brew install sops age jq sing-box ssh-to-age"
+  exit 1
+fi
+if ! command -v sing-box >/dev/null 2>&1 && ! command -v docker >/dev/null 2>&1; then
+  log "提示：尚未安装 sing-box（add-host.sh 与本地 smoke-test.sh 需要它）；macOS 可运行：brew install sing-box"
+fi
+
+# ── 2. 读取或询问必填参数 ─────────────────────────────────
+cur_domain=$(python3 scripts/fleet_yaml.py --site base_domain 2>/dev/null || echo "example.com")
+cur_email=$(python3 scripts/fleet_yaml.py --site acme_email 2>/dev/null || echo "you@example.com")
+cur_user=$(python3 scripts/fleet_yaml.py --site default_user 2>/dev/null || echo "owner")
+
+if [ -z "$base_domain" ]; then
+  if [ "$non_interactive" = 1 ]; then
+    log "缺少 --domain（非交互模式必须提供）"; exit 1
+  fi
+  read -r -p "你的根域名（新节点默认 <host>.<域名>，例如 myproxy.net）[当前 ${cur_domain}]: " base_domain
+  base_domain="${base_domain:-$cur_domain}"
+fi
+if [ -z "$acme_email" ]; then
+  if [ "$non_interactive" = 1 ]; then
+    log "缺少 --email（非交互模式必须提供）"; exit 1
+  fi
+  read -r -p "ACME 证书通知邮箱 [当前 ${cur_email}]: " acme_email
+  acme_email="${acme_email:-$cur_email}"
+fi
+if [ -z "$default_user" ]; then
+  if [ "$non_interactive" = 1 ]; then
+    default_user="$cur_user"
+  else
+    read -r -p "主代理用户名（仅字母/数字/连字符/下划线）[当前 ${cur_user}]: " default_user
+    default_user="${default_user:-$cur_user}"
+  fi
+fi
+
+# 校验用户名合法性（与 modules/users.nix 和 client-config.py 的 Nix 标识符规则一致）
+if ! printf '%s\n' "$default_user" | grep -Eq '^[A-Za-z_][A-Za-z0-9_-]*$'; then
+  log "主用户名「${default_user}」不合法：必须以字母或下划线开头，仅含字母、数字、下划线、连字符"
+  exit 1
+fi
+
+# ── 3. 检查或生成 admin age 密钥 ──────────────────────────
+if [ ! -s "$age_key" ]; then
+  mkdir -p "$(dirname "$age_key")"
+  age-keygen -o "$age_key" >/dev/null 2>&1
+  chmod 600 "$age_key"
+  log "已生成新的 admin age 私钥：${age_key}（权限 600）"
+  log "⚠️  【重要】请立刻把 ${age_key} 备份到你的密码管理器（1Password / Bitwarden）！"
+  log "    丢了它就再也解不开 secrets/*.sops.yaml。切勿把它提交进 git。"
+else
+  log "复用已有 admin age 私钥：${age_key}"
+fi
+
+admin_pub=$(awk '/^# public key: /{print $4; exit}' "$age_key")
+if [ -z "$admin_pub" ] && command -v age-keygen >/dev/null 2>&1; then
+  admin_pub=$(age-keygen -y "$age_key" 2>/dev/null || true)
+fi
+case "$admin_pub" in
+  age1*) ;;
+  *) log "无法从 ${age_key} 提取有效的 age 公钥"; exit 1 ;;
+esac
+log "admin age 公钥：${admin_pub}"
+
+# ── 4. 更新 fleet.yaml 并生成 fleet.json ──────────────────
+python3 - "$base_domain" "$acme_email" "$default_user" <<'PY'
+import datetime, re, sys
+from pathlib import Path
+
+domain, email, user = sys.argv[1:4]
+p = Path("fleet.yaml")
+text = p.read_text(encoding="utf-8")
+
+def replace_site_field(src: str, key: str, val: str) -> str:
+    pat = rf"^(  {re.escape(key)}:\s*)([^\s#]+|\"[^\"]*\"|'[^']*')(\s*(?:#.*)?)$"
+    out, n = re.subn(pat, rf"\g<1>{val}\g<3>", src, count=1, flags=re.M)
+    if n != 1:
+        raise SystemExit(f"fleet.yaml 里找不到 site.{key}")
+    return out
+
+text = re.sub(r"^updated:\s*\S+", f"updated: {datetime.date.today().isoformat()}", text, count=1, flags=re.M)
+text = replace_site_field(text, "base_domain", domain)
+text = replace_site_field(text, "acme_email", email)
+text = replace_site_field(text, "default_user", user)
+p.write_text(text, encoding="utf-8")
+PY
+python3 scripts/fleet_yaml.py --write-json
+log "已更新 fleet.yaml 并同步 fleet.json"
+
+# ── 5. 同步 modules/users.nix 主用户名 ────────────────────
+python3 - "$cur_user" "$default_user" <<'PY'
+import re, sys
+from pathlib import Path
+
+old_u, new_u = sys.argv[1:3]
+p = Path("modules/users.nix")
+text = p.read_text(encoding="utf-8")
+if old_u != new_u and not re.search(rf"^    {re.escape(new_u)}\s*=\s*\{{", text, re.M):
+    new_text, n = re.subn(rf"^(    ){re.escape(old_u)}(\s*=\s*\{{)", rf"\g<1>{new_u}\g<2>", text, count=1, flags=re.M)
+    if n == 1:
+        p.write_text(new_text, encoding="utf-8")
+        print(f"已将 modules/users.nix 主用户从 {old_u} 更新为 {new_u}", file=sys.stderr)
+PY
+
+# ── 6. 生成或更新 .sops.yaml ──────────────────────────────
+if [ ! -f .sops.yaml ]; then
+  sed "s/REPLACE_WITH_YOUR_ADMIN_AGE_PUBLIC_KEY/${admin_pub}/" .sops.yaml.example > .sops.yaml
+  log "已从模板生成 .sops.yaml"
+else
+  python3 - "$admin_pub" <<'PY'
+import re, sys
+from pathlib import Path
+
+pub = sys.argv[1]
+p = Path(".sops.yaml")
+text = p.read_text(encoding="utf-8")
+m = re.search(r"^  - &admin\s+(\S+)$", text, re.M)
+if m and m.group(1) != pub:
+    if m.group(1).startswith("REPLACE_"):
+        text = text[:m.start(1)] + pub + text[m.end(1):]
+        p.write_text(text, encoding="utf-8")
+        print("已替换 .sops.yaml 中的 admin 占位公钥", file=sys.stderr)
+    else:
+        print(f"⚠️  .sops.yaml 已有不同的 &admin 公钥（{m.group(1)}），保留未动", file=sys.stderr)
+PY
+fi
+
+# ── 7. 生成并加密 secrets/secrets.sops.yaml ───────────────
+export SOPS_AGE_KEY_FILE="$age_key"
+if [ ! -s secrets/secrets.sops.yaml ]; then
+  randpw() { openssl rand -base64 32 | tr -dc 'A-Za-z0-9' | head -c 32; }
+  lc_uuid() { uuidgen | tr '[:upper:]' '[:lower:]'; }
+  tmp_sec="secrets/secrets.sops.yaml.tmp.$$"
+  trap 'rm -f "$tmp_sec"' EXIT
+  jq -n \
+    --arg u "$default_user" \
+    --arg vless "$(lc_uuid)" \
+    --arg hy2 "$(randpw)" \
+    --arg tuic_id "$(lc_uuid)" \
+    --arg tuic_pw "$(randpw)" \
+    --arg naive_pw "$(randpw)" \
+    '{users: {($u): {vless_uuid: $vless, hysteria2_password: $hy2, tuic_uuid: $tuic_id, tuic_password: $tuic_pw, naive_password: $naive_pw}}}' \
+    | sops -e --filename-override secrets/secrets.sops.yaml --input-type json --output-type yaml /dev/stdin > "$tmp_sec"
+  grep -q 'ENC\[' "$tmp_sec" || { log "加密校验失败：未检测到 ENC["; exit 1; }
+  mv "$tmp_sec" secrets/secrets.sops.yaml
+  log "已生成并加密 secrets/secrets.sops.yaml（主用户：${default_user}；明文未落盘、未打印）"
+else
+  if ! grep -q 'ENC\[' secrets/secrets.sops.yaml; then
+    log "错误：secrets/secrets.sops.yaml 已存在但未加密！请先加密或删除后重试"
+    exit 1
+  fi
+  log "secrets/secrets.sops.yaml 已存在且已加密，保留未动"
+fi
+
+log "初始化完成！"
+log "下一步："
+log "  1. 确认已备份 ${age_key} 到密码管理器"
+log "  2. 接入第一台节点："
+log "     ./scripts/add-host.sh node1 --ssh ubuntu@<VPS_IP> --key ~/.ssh/id_ed25519 --tag \"SG Node 1\""

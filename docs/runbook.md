@@ -1,0 +1,153 @@
+# 运维手册（Runbook）
+
+本手册面向日常运维：扩缩容节点、管理用户、版本回滚、宿主机安全补丁与可选 Cloudflare 扩展。所有脚本均设计为幂等——中途断网重跑同一条命令即可继续。
+
+---
+
+## 1. 接入新节点
+
+```bash
+# 1) 接入：配置 SSH 别名、目标机装 Nix、推导 age 公钥并更新 .sops.yaml、
+#    生成 REALITY/obfs/acme-dns 加密凭据、生成 hosts-sm/<host>.nix 与 fleet.yaml 条目（status: pending）
+./scripts/add-host.sh node2 --ssh ubuntu@203.0.113.20 --key ~/.ssh/id_ed25519 --tag "JP Node 2"
+
+# 2) 按脚本提示在 DNS 控制台配好两条灰云（DNS Only）记录：
+#    A      node2.<base_domain>                 -> <VPS_IP>
+#    CNAME  _acme-challenge.node2.<base_domain> -> <subdomain>.auth.acme-dns.io
+#    并在云控制台放行 TCP 443 + UDP 30000-30030
+
+# 3) 提交并跑离线总检
+git add -A && git commit -m "feat: add node2"
+./scripts/check-all.sh
+
+# 4) 先构建不激活（微型实例加 --builder <同架构大内存节点>）
+./scripts/deploy.sh node2 --build
+
+# 5) 激活部署
+./scripts/deploy.sh node2
+
+# 6) 冒烟测试（确认 REALITY 和 Hysteria2 出口 IP 都正确）
+./scripts/smoke-test.sh node2
+
+# 7) 上线：把 fleet.yaml 里 node2 的 status: pending 改成 live，同步 fleet.json
+python3 scripts/fleet_yaml.py --write-json
+git add fleet.yaml fleet.json && git commit -m "chore: mark node2 live"
+
+# 8) 重新生成客户端配置（如启用了 Cloudflare 订阅/仪表盘则同步发布）
+./scripts/client-config.py
+```
+
+### 节点重装系统后（SSH host key 变了）
+
+1. 清理本机 `known_hosts` 中该节点旧指纹：`ssh-keygen -R <真实IP或域名>`
+2. 手工 `ssh <host>` 连一次，核对云控制台指纹后接受。
+3. 运行 `./scripts/add-host.sh <host> --rekey`（更新 `.sops.yaml` 公钥、重加密密钥收件人、更新 `fleet.yaml` 的 `host_key` 和 `fleet.json`）。
+4. 提交后重新部署并跑 `smoke-test.sh`。
+
+---
+
+## 2. 日常部署与多节点金丝雀
+
+| 场景 | 命令 | 说明 |
+|---|---|---|
+| 单台先构建确认 | `./scripts/deploy.sh <host> --build` | 只构建不激活，不中断线上服务 |
+| 单台部署激活 | `./scripts/deploy.sh <host>` | 自动检查 `fleet.json` 同步、git 跟踪、GC root；配置真变化才重启 `sing-box` |
+| 小内存节点构建 | `./scripts/deploy.sh <micro> --builder <big>` | 在同架构大内存节点构建，经本机流式拷闭包到目标机 |
+| 多台全量部署 | `./scripts/deploy-fleet.sh --all` | 自动在最大内存节点求值，跳过已是最新节点；超过 1 台时先跑金丝雀，冒烟通过再并行其余 |
+| 多台只构建 | `./scripts/deploy-fleet.sh --all --build-only` | 附带构建机 PSI/内存保护，内存吃紧自动停构建 |
+| 断线重接构建日志 | `./scripts/deploy.sh <host> --status` 或 `--follow` | 构建跑在远端 transient unit 里，SSH 断了不中断 |
+| 单独验证节点 | `./scripts/smoke-test.sh <host>` | 支持 `--hy2-via <node>`、`--reality-via <node>`、`--no-hy2` |
+
+### 什么时候会重启 `sing-box`？
+
+- `sing-box` 的 unit 本身变了（修改了模块、配置骨架模板或升级了 `flake.lock`）→ `system-manager` 激活时重启。
+- 只改了 `secrets/*.sops.yaml`（如新增节点收件人、修改其他用户密码）→ unit 不变；`deploy.sh` 调用 `baxian-render-config --check`，只有本机渲染结果真的变化且通过 `sing-box check` 时才重启。
+
+---
+
+## 3. 多用户管理（开通 / 停用 / 撤销）
+
+用户清单在 [modules/users.nix](../modules/users.nix)（字面量 Nix 属性集）：
+
+- **开通新用户**：
+  1. 在 `modules/users.nix` 加一条用户定义（可指定 `protocols`、`note`、`expires`）。
+  2. `./scripts/keygen.sh --user guest-alice` 生成独立随机凭据。
+  3. `sops secrets/secrets.sops.yaml` 将 `users` 段粘进去并保存。
+  4. 提交 → 部署到节点（`./scripts/deploy-fleet.sh --all` 或逐台 `deploy.sh`）。
+  5. `./scripts/client-config.py guest-alice` 生成配置在 `build/guest-alice/`，用端到端加密渠道发给对方。
+- **临时停用**：在 `modules/users.nix` 给该用户加 `enable = false;` → 重新部署。
+- **彻底撤销**：删除 `modules/users.nix` 里该用户条目 → 重新部署，凭据立即失效。
+
+> 审计不需要开 `dedicatedInbound`：`sing-box` 共享 inbound 的连接日志已自带用户名。只有需要给某人单独限速或独立封禁端口时才开 `dedicatedInbound = true`。
+
+---
+
+## 4. 访问审计与按用户流量报表
+
+- **访问审计**：在目标节点的 `hosts-sm/<host>.nix` 开启 `baxian.proxy.auditLog = true;` 并部署后：
+  ```bash
+  ./scripts/audit-log.py                        # 全部在线节点最近 24 小时
+  ./scripts/audit-log.py --user guest-alice     # 按用户过滤
+  ./scripts/audit-log.py --since '7 days ago'
+  ```
+- **按用户流量统计**（可选）：需要目标机开启 `baxian.proxy.stats.enable = true;`（首次会从源码编译 `sing-box`，建议内存 + swap ≥ 3 GB）并部署后：
+  ```bash
+  ./scripts/traffic-report.py
+  ./scripts/traffic-report.py --reset --json > reports/$(date +%Y-%m).json
+  ```
+
+---
+
+## 5. 服务层回滚（system-manager 代际）
+
+`deploy.sh` 每次激活前都会登记一代 profile 和 GC root（`/nix/var/nix/gcroots/system-manager-current`），因此可按代际回滚服务配置：
+
+```bash
+# 1. 列出节点上保留的历史代际（默认保留 14 天内的代）
+ssh node1 '. /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh; sudo env PATH="$PATH" nix-env -p /nix/var/nix/profiles/system-manager-profiles/system-manager --list-generations'
+
+# 2. 取目标代际的 store path
+ssh node1 'readlink -f /nix/var/nix/profiles/system-manager-profiles/system-manager-<代号>-link'
+
+# 3. 激活该代际
+./scripts/deploy.sh node1 --activate <上一步输出的 /nix/store/...-system-manager>
+```
+
+---
+
+## 6. 宿主机安全补丁（`patch-host.sh`）
+
+`system-manager` 不接管宿主机内核与系统包。补丁基线定义在 `modules/security-sm.nix`（部署后写入 `/etc/baxian/security.json`），通过 `scripts/patch-host.sh` 统一巡检和更新：
+
+```bash
+./scripts/patch-host.sh node1              # 只读报告：内核基线对比、待装安全更新、是否需重启、CVE 缓解状态
+./scripts/patch-host.sh node1 --apply      # 装更新（Ubuntu 走 unattended-upgrade 安全源；OL8 升小版本），不重启
+./scripts/patch-host.sh node1 --status     # 断线重接查看进度（日志在 /root/baxian-patch.log）
+./scripts/patch-host.sh node1 --reboot     # 先检查无包管理器锁/半成品事务，再安全重启并等待恢复
+./scripts/smoke-test.sh node1              # 重启后验证代理正常
+```
+
+---
+
+## 7. 出站防 SSRF 表（`egressGuard`）检查
+
+节点启动 `sing-box` 后会自动按当前 UID 加载 `nftables` 表 `inet baxian-egress`：
+
+```bash
+ssh node1 'sudo nft list table inet baxian-egress'
+ssh node1 'sudo journalctl -u sing-box -b | grep baxian-egress-guard'
+```
+
+如果表未加载或 UID 不一致，代理仍可用（路由层仍拦截 TCP 与 UDP 会话首包）；排查日志修好原因后重启 `sing-box` 即可重新加载。
+
+---
+
+## 8. 本地快照与可选 Cloudflare 扩展
+
+- **本地只读状态仪表盘**（无需 Cloudflare）：
+  ```bash
+  ./scripts/fleet-status.sh
+  python3 scripts/fleet-dashboard.py --local
+  open build/fleet-dashboard.html
+  ```
+- **可选 Cloudflare 订阅与线上仪表盘**：见 [skills/baxian-setup/references/cloudflare-extensions.md](../skills/baxian-setup/references/cloudflare-extensions.md)。

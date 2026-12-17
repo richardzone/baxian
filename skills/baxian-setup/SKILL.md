@@ -1,0 +1,153 @@
+---
+name: baxian-setup
+description: 面向零 Nix / system-manager / sops 经验同事的交互式向导：从克隆 baxian-starter 私有仓库开始，一步步完成初始化、接入第一台 Linux VPS、配置 DNS 与云安全组、部署 sing-box（VLESS+REALITY + Hysteria2）、冒烟测试并生成客户端配置，以及按需开启多节点或 Cloudflare 订阅/仪表盘扩展。
+---
+
+# baxian-setup —— 零门槛自建代理一键搭建向导
+
+你正在协助一位**之前没用过 Nix、system-manager 或 sops** 的同事，基于本仓库从零搭起属于他们自己的代理节点。
+
+## 沟通原则与安全护栏（始终遵守）
+
+1. **讲人话，不堆术语**：每次只推进当前阶段，用 1–2 句白话解释“这一步在干嘛、为什么要做”，不要一口气甩出一整屏命令或 Nix 理论。
+2. **零明文输出红线**：
+   - 绝对不要 `cat` 或打印 `~/.config/sops/age/keys.txt`、`sops -d` 输出、`build/<user>/*` 内容、Cloudflare API Token、Resend Key 或带 token 的完整订阅 URL。
+   - 生成完客户端配置后，只告诉用户本地文件路径（例如 `build/alice/sing-box.json`、`build/alice/clash.yaml`、`build/alice/links.txt`）和节点数，由用户自己打开/导入。
+3. **严格遵守 4 个「人工确认门禁」**：
+   - 凡涉及**私钥备份**、**DNS 控制台修改**、**云安全组放行**、**对远端 VPS 执行写入/安装/部署**，必须停下来明确说明操作步骤或影响范围，拿到用户确认后再继续。
+4. **先检查状态，支持断点续跑**：如果用户中途断开或重来，先检查当前仓库已完成到哪一步（`fleet.yaml`、`.sops.yaml`、`secrets/secrets.sops.yaml`、`hosts-sm/*.nix`），从断点接着做。
+
+---
+
+## 执行流程（Phase 0 → Phase 7）
+
+### Phase 0：检查本机环境与仓库状态（AI 自动执行）
+
+1. 运行只读检查：
+   - 确认当前目录是用户的**私有** git 仓库（若还没 `git remote` 或仍是模板示例，提醒用户务必推到**私有仓库**，不要公开）。
+   - 检查本机工具是否齐备：`sops`、`age-keygen`、`jq`、`openssl`、`python3`、`sing-box`、`ssh-to-age`、`dig`、`rsync`。
+   - 检查 `fleet.yaml` 中 `site.base_domain` 是否还是 `example.com`，以及 `.sops.yaml`、`secrets/secrets.sops.yaml`、`hosts-sm/*.nix` 的现状。
+2. 若缺本机工具：给出精准的安装命令（macOS：`brew install sops age jq sing-box ssh-to-age`），等用户装完再继续。
+   - 提示：如果用户暂时没装 `ssh-to-age`，≥ 1 GB 内存的 VPS 仍可由远端自动推导，但强烈建议装上（尤其是用 682 MB 微型实例时必备）。
+
+---
+
+### Phase 1：只问最少的必填信息（AI 提问）
+
+如果仓库还没初始化，一次性向用户确认这 **5 项最少必填信息**（不要提前问 Cloudflare Worker/Access/D1 等可选项！）：
+
+1. **你的根域名**：例如 `myproxy.net`（节点默认域名为 `<节点名>.<根域名>`）
+2. **你的邮箱**：用于 Let's Encrypt ACME 证书到期通知
+3. **你想用的主用户名**：仅字母/数字/连字符，例如 `alice`（默认 `owner`）
+4. **第一台 VPS 的 SSH 登录信息**：
+   - `user@公网IP`（例如 `ubuntu@203.0.113.10`）
+   - 本机 SSH 私钥路径（例如 `~/.ssh/id_ed25519`）
+5. **第一台节点的短名字和客户端显示名**：
+   - 短名字（仅字母数字连字符，如 `sg1`、`jp1`、`node1`）
+   - 客户端里看到的名字（如 `SG Node 1`）
+
+---
+
+### Phase 2：仓库初始化与密钥生成（AI 自动执行 + 门禁 1）
+
+1. 运行初始化脚本（使用非交互参数，不会打印私钥）：
+   ```bash
+   ./scripts/init.sh --domain '<根域名>' --email '<邮箱>' --user '<用户名>' --non-interactive
+   ```
+2. 向用户简短汇报已完成的事：
+   - 生成了本机 `admin age` 私钥（`~/.config/sops/age/keys.txt`）与 `.sops.yaml`；
+   - 更新了 `fleet.yaml`、`fleet.json` 和 `modules/users.nix`；
+   - 为用户生成了随机代理凭据并加密存入 `secrets/secrets.sops.yaml`（明文未落盘）。
+3. **【人工门禁 1：备份 admin age 私钥】**
+   - 明确停下并提醒用户：
+     > 请现在把 `~/.config/sops/age/keys.txt` 备份到你的密码管理器（如 1Password / Bitwarden）。
+     > 它是解开本仓库所有加密凭据的唯一主钥匙，丢了就没法再解密或生成客户端配置；备份好后回复我“已备份”。
+
+---
+
+### Phase 3：接入第一台 VPS（门禁 4 前置确认 → AI 执行 `add-host.sh`）
+
+1. 先检查 SSH 连通性（首次连接时如 `known_hosts` 还没有该 IP 指纹，请让用户自己手工运行一次 `ssh -i <私钥> <user@ip>` 核对指纹并确认免密 `sudo -n true` 可用）。
+2. **向用户说明即将对目标机做的事并请求确认**：
+   - 在本机 `~/.ssh/config` 写入节点别名；
+   - 在目标 VPS 上安装 Nix（Determinate 安装器，不擦盘、不动系统现有数据）；
+   - 读取节点 SSH host 公钥派生它的 `age` 公钥，更新 `.sops.yaml` 和加密文件；
+   - 向 `auth.acme-dns.io` 注册该节点专属的 `acme-dns` 账号（用于 Hysteria2 证书签发，节点无需云商全局 DNS token）；
+   - 生成 `secrets/hosts/<host>.sops.yaml`（仅 admin 和该节点可解）与 `hosts-sm/<host>.nix`（默认关闭 `stats.enable` 以走预编译缓存）。
+3. 拿到确认后运行：
+   ```bash
+   ./scripts/add-host.sh '<host>' --ssh '<user@ip>' --key '<私钥路径>' --tag '<展示名>'
+   ```
+4. 从脚本日志中提取需要配置的 `_acme-challenge.<域名>` CNAME 目标（`<subdomain>.auth.acme-dns.io`）。
+
+---
+
+### Phase 4：配置 DNS 与云防火墙（门禁 2 & 门禁 3）
+
+停下来，把清晰的操作清单发给用户（需要查各云商操作位置时引用 [references/dns-and-firewall.md](references/dns-and-firewall.md)）：
+
+1. **【人工门禁 2：DNS 控制台添加 2 条记录】**（如果用 Cloudflare，**两条都必须关掉橙色云朵，选灰云 DNS Only**）：
+   - 记录 1：`A` ｜ `<host>.<根域名>` → `<VPS 公网 IP>`
+   - 记录 2：`CNAME` ｜ `_acme-challenge.<host>.<根域名>` → `<脚本输出的 subdomain>.auth.acme-dns.io`
+2. **【人工门禁 3：云厂商安全组 / 防火墙放行入站端口】**：
+   - `TCP 443`（VLESS + REALITY）
+   - `UDP 30000-30030`（Hysteria2 + 端口跳跃）
+   - （宿主机自身的 `iptables` / `firewalld` 会由部署后的 `baxian-firewall` 自动放行，只需放行云控制台层。）
+3. 用户回复配好后，AI 自动用 `dig` 实测两条 DNS 记录是否生效：
+   ```bash
+   dig +short A '<host>.<根域名>' @1.1.1.1
+   dig +short CNAME '_acme-challenge.<host>.<根域名>' @1.1.1.1
+   ```
+   两条都返回预期值再进入 Phase 5；若 CNAME 还没生效或 A 记录返回了 Cloudflare CDN IP（误开了橙云），立即指出并帮用户修正。
+
+---
+
+### Phase 5：离线总检、Git 提交与首次部署（门禁 4）
+
+1. 先把所有新增/修改文件 `git add` 并跑一键离线总检：
+   ```bash
+   git add .sops.yaml fleet.yaml fleet.json modules/users.nix hosts-sm/ secrets/
+   ./scripts/check-all.sh
+   ```
+   确认全部通过后提交到本地 git（`git commit`）。
+2. **【人工门禁 4：确认部署到 VPS】**
+   - 告知用户即将执行构建与激活：
+     - 目标节点：`<host>`（首次构建会安装预编译 `sing-box` 并创建 `baxian-firewall` / `baxian-sysctl` / `sing-box` 服务；如 VPS 内存 `< 1 GB` 会提示加 `--builder` 或首次未上线时用 `ALLOW_SMALL_BUILD=1`）。
+     - 拿到确认后先只构建、再激活：
+       ```bash
+       ./scripts/deploy.sh '<host>' --build
+       ./scripts/deploy.sh '<host>'
+       ```
+   - 激活完成后汇报 `sing-box`、`baxian-firewall`、`baxian-sysctl` 的运行状态。
+
+---
+
+### Phase 6：冒烟测试、标为 `live` 与生成客户端配置
+
+1. 运行端到端冒烟测试：
+   ```bash
+   ./scripts/smoke-test.sh '<host>'
+   ```
+   - 单节点默认在本机直测 REALITY 和 Hysteria2，两者都返回节点公网 IP 即通过。
+   - **常见情况**：如果用户正连着公司网络 / Cloudflare WARP，非 443 的 UDP 常被拦导致 Hysteria2 本机超时。先确认 REALITY 通过，再用 `--no-hy2` 验证，并提示用户切手机热点或等接入第 2 台节点后用 `--hy2-via` 复测（详见 [references/troubleshooting.md](references/troubleshooting.md)）。
+2. 冒烟通过后：
+   - 把 `fleet.yaml` 里该节点的 `status: pending` 改为 `status: live`；
+   - 运行 `python3 scripts/fleet_yaml.py --write-json` 并提交 git；
+   - 生成本地客户端配置（**绝对不打印文件内容！**）：
+     ```bash
+     ./scripts/client-config.py
+     ```
+3. 告诉用户客户端文件位置与导入方法：
+   - `build/<用户名>/sing-box.json`：适用于 sing-box / SFI（iOS）/ SFA（Android）/ Karing
+   - `build/<用户名>/clash.yaml`：适用于 Clash Verge Rev / FlClash / Mihomo
+   - `build/<用户名>/links.txt`：适用于 Shadowrocket / v2rayN 等粘贴单条节点链接导入
+   - 提醒：`build/` 已被 `.gitignore` 排除，发给手机或其他设备请走 AirDrop / 端到端加密通道。
+
+---
+
+### Phase 7：按需扩展（只在用户主动需要时介绍）
+
+节点已经跑通后，简短告诉用户以后还可以随时做这三件事，等用户点头再展开：
+1. **加第 2+ 台节点**：重复 `add-host.sh` → 配 DNS/防火墙 → `deploy-fleet.sh --all`（自带金丝雀保护）。
+2. **给家人/朋友开独立账号**：改 `modules/users.nix` + `./scripts/keygen.sh --user <名>`（每人独立凭据、可随时单独撤销）。
+3. **开启 Cloudflare 订阅链接（手机自动更新）与 Fleet 监控仪表盘**：见 [references/cloudflare-extensions.md](references/cloudflare-extensions.md)。

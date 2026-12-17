@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""离线假数据回归：scripts/client-config.py 的用户表解析、端口推导与配置生成。"""
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+
+
+def load(path):
+    spec = importlib.util.spec_from_file_location("client_config", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+cc = load(os.environ.get("CLIENT_CONFIG_SOURCE", ROOT / "scripts/client-config.py"))
+PROTOCOLS = ["reality", "hysteria2", "tuic", "naive"]
+
+
+def perm(dedicated=False, enabled=True):
+    return dict(protocols=PROTOCOLS[:], dedicated=dedicated, enabled=enabled)
+
+
+def fixtures():
+    hosts = {}
+    for name, base in [("one", 31000), ("two", 32000)]:
+        hosts[name] = dict(
+            domain=f"{name}.invalid", tag=name, dedicated_base=base,
+            reality_port=443, hy2_port=30000, hop_start=30000,
+            hop_end=30030, tuic_port=30443, naive_port=443,
+            public_key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            short_id="0123456789abcdef", handshake="example.invalid",
+            protocols=set(PROTOCOLS),
+        )
+    users = {
+        "bob": perm(True),
+        "aaa-inactive": perm(True, False),
+        "alice": perm(True),
+        "shared": perm(),
+    }
+    creds = dict(
+        vless_uuid="00000000-0000-4000-8000-000000000001",
+        tuic_uuid="00000000-0000-4000-8000-000000000002",
+        hysteria2_password="fake-hy2",
+        tuic_password="fake-tuic",
+        naive_password="fake-naive",
+    )
+    secrets = dict(
+        users={u: creds.copy() for u in users},
+        hosts={h: dict(hysteria2_obfs="fake-obfs") for h in hosts},
+    )
+    return hosts, users, secrets
+
+
+class ClientConfigTests(unittest.TestCase):
+    def setUp(self):
+        self.hosts, self.users, self.secrets = fixtures()
+
+    def build(self, kind, user="bob"):
+        with patch.object(cc, "load_users", return_value=self.users):
+            return getattr(cc, "build_" + kind)(user, self.users[user], self.hosts, self.secrets)
+
+    def clash(self, user="bob"):
+        with patch.object(cc, "_yaml", side_effect=lambda cfg: json.dumps(cfg)):
+            return json.loads(self.build("clash", user))
+
+    def assert_dedicated(self, user, index):
+        expected = [h["dedicated_base"] + index for h in self.hosts.values()]
+        for kind in ("links", "uris"):
+            links = [line for line in self.build(kind, user).splitlines()
+                     if line and not line.startswith("#")]
+            self.assertEqual([urlsplit(line).port for line in links], expected)
+            self.assertTrue(all(urlsplit(line).scheme == "hysteria2" for line in links))
+            self.assertTrue(all("mport=" not in line for line in links))
+        sb = [o for o in self.build("singbox", user)["outbounds"] if "server" in o]
+        clash = self.clash(user)["proxies"]
+        for proxies, key in [(sb, "server_port"), (clash, "port")]:
+            self.assertEqual([p[key] for p in proxies], expected)
+            self.assertTrue(all(p["type"] == "hysteria2" for p in proxies))
+            self.assertTrue(all(not {"server_ports", "hop_interval", "ports", "hop-interval"} & p.keys()
+                                for p in proxies))
+            self.assertEqual([p["password"] for p in proxies], ["fake-hy2"] * 2)
+
+    def test_sorted_active_users_and_host_bases(self):
+        self.assert_dedicated("bob", 1)
+        self.assert_dedicated("alice", 0)
+
+    def test_single_dedicated_ignores_shared_protocol_switches(self):
+        self.users = {"bob": perm(True)}
+        self.users["bob"]["protocols"] = []
+        for host in self.hosts.values():
+            host["protocols"] = set()
+        self.assert_dedicated("bob", 0)
+
+    def test_disabled_dedicated_rejected_all_formats(self):
+        for kind in ("links", "uris", "singbox", "clash"):
+            with self.subTest(kind=kind), self.assertRaises(ValueError):
+                self.build(kind, "aaa-inactive")
+
+    def parse(self, body):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "modules").mkdir()
+            (root / "modules/users.nix").write_text("{ lib, ... }: {\n  baxian.proxy.users = {\n" + body + "\n  };\n}")
+            with patch.object(cc, "REPO", root):
+                return cc.load_users()
+
+    def test_repo_default_users_nix_parses(self):
+        users = cc.load_users()
+        self.assertIn("owner", users)
+        self.assertTrue(users["owner"]["enabled"])
+
+    def test_boolean_whitespace_comments_and_strings(self):
+        users = self.parse('''    alice = {
+      note = "# dedicatedInbound = false; enable = true; } /*";
+      dedicatedInbound/* comment */=\ntrue;
+      enable=false;
+    };
+    bob = {
+      # dedicatedInbound = true; enable = false;
+      /* dedicatedInbound = true; enable = false; */
+      note = "dedicatedInbound = true; enable = false; protocols = [ ]";
+    };''')
+        self.assertTrue(users["alice"]["dedicated"])
+        self.assertFalse(users["alice"]["enabled"])
+        self.assertEqual(users["bob"], perm())
+
+    def test_literal_multiline_and_escaped_interpolation_notes(self):
+        for note in ['"line one\nline two"', r'"literal \${value}"',
+                     r'"quote \" # enable=false; dedicatedInbound=true;"']:
+            with self.subTest(note=note):
+                self.assertEqual(self.parse("alice={note=" + note + ";};")["alice"], perm())
+        with self.assertRaises(ValueError):
+            self.parse(r'alice={note="\\${value}";};')
+
+    def test_expires_null_is_allowed(self):
+        users = self.parse('''    alice = { expires = null; };
+    bob = { expires = "2026-12-31"; note = "x"; };''')
+        self.assertEqual(users["alice"], perm())
+        self.assertEqual(users["bob"], perm())
+        with self.assertRaises(ValueError):
+            self.parse("alice={note=null;};")
+
+    def test_compact_users_and_protocols(self):
+        users = self.parse('bob={dedicatedInbound=true;protocols=["tuic"];}; alice={};')
+        self.assertEqual(users["bob"]["protocols"], ["tuic"])
+        self.assertEqual(users["alice"], perm())
+
+    def test_unsupported_expressions_rejected(self):
+        for field in ("enable = lib.mkForce false;", "dedicatedInbound = (true);",
+                      'protocols = lib.mkDefault [ "hysteria2" ];',
+                      "enable = true && false;", "enable = true; enable = false;",
+                      'note = "${builtins.toString true}";'):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.parse("    alice = {\n      " + field + "\n    };")
+
+    def test_disabled_rejected_before_secrets_or_writes(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(cc, "REPO", Path(tmp)), \
+                patch.object(cc, "load_hosts", return_value=self.hosts), \
+                patch.object(cc, "deployed", return_value=True), \
+                patch.object(cc, "load_users", return_value=self.users), \
+                patch.object(cc, "load_secrets", side_effect=AssertionError("must not decrypt")), \
+                patch.object(sys, "argv", ["client-config.py", "aaa-inactive"]), \
+                contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                cc.main()
+            self.assertFalse((Path(tmp) / "build").exists())
+
+    def test_outer_expressions_rejected(self):
+        table = "baxian.proxy.users = { alice = { dedicatedInbound=true; }; };"
+        sources = [
+            "{ lib, ... }: lib.mkIf false { " + table + " }",
+            "{ lib, ... }: { " + table + " } // { baxian.proxy.users.alice.enable=false; }",
+            "{ lib, ... }: let ignored = { " + table + " }; in {}",
+            "{ lib, ... }: lib.mkMerge [ { " + table +
+            " } { baxian.proxy.users.alice.enable = lib.mkForce false; } ]",
+        ]
+        for source in sources:
+            with self.subTest(source=source), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "modules").mkdir()
+                (root / "modules/users.nix").write_text(source)
+                with patch.object(cc, "REPO", root), self.assertRaises(ValueError):
+                    cc.load_users()
+
+    @unittest.skipUnless(shutil.which("sing-box"), "sing-box not installed")
+    def test_native_singbox_check_on_shared_and_dedicated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for user in ("shared", "bob"):
+                sb = self.build("singbox", user)
+                # 只校验代理出站结构，避免离线环境下载远端 rule-set
+                minimal = {"outbounds": [o for o in sb["outbounds"] if "server" in o]}
+                p = root / f"{user}.json"
+                p.write_text(json.dumps(minimal))
+                res = subprocess.run(["sing-box", "check", "-c", str(p)], capture_output=True, text=True, timeout=20)
+                self.assertEqual(res.returncode, 0, res.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -1,0 +1,88 @@
+# fleet 清单 —— 站点配置与每台机器的单一事实来源（静态，人工/脚本维护）
+#
+# 消费者：
+#   flake.nix                    站点配置与机器列表（经由生成的 fleet.json，Nix 读不了 YAML）
+#   modules/proxy-options.nix    baxian.proxy.domain / acmeEmail 默认取这里
+#   modules/fleet-report.nix     是否开启 5 分钟自报与上报地址默认取 site.fleet_ingest_domain
+#   scripts/add-host.sh          新节点默认域名（<host>.<site.base_domain>）
+#   scripts/client-config.py     status: live 的才进订阅；默认用户取 site.default_user
+#   scripts/deploy-fleet.sh      --all = status: live 的机器；自动挑或读取 planner / builder
+#   scripts/smoke-test.sh        域名、默认用户
+#   scripts/audit-log.py         SSH 别名与节点列表
+#   scripts/traffic-report.py    SSH 别名与节点列表
+#   scripts/publish-*.sh         可选 Cloudflare 订阅 / 仪表盘配置（全部从 site.* 读取，零硬编码）
+#
+# 改完本文件务必同步 fleet.json：
+#   python3 scripts/fleet_yaml.py --write-json
+#   git add fleet.yaml fleet.json
+#
+# 不放任何机密：账号只写名称 / 备注，不写密码、token、私钥。
+#
+# 为不依赖 PyYAML，本文件使用标准 YAML 子集（scripts/fleet_yaml.py 内置解析器）：
+#   · 两空格缩进的映射和 "- " 列表；
+#   · 标量：字符串（可加引号）、整数、小数、true/false、null、YYYY-MM-DD；
+#   · 行内列表 [a, b]；
+#   · # 注释（引号外）。
+# 不要用多行字符串（| / >）、锚点、行内映射 {a: b}。
+#
+# status 取值：
+#   live     已部署且冒烟测试通过，进客户端配置与订阅
+#   pending  已接入待验证，不进订阅（smoke-test.sh 可测）
+#   planned  规划中，机器尚未创建（不探测）
+#   retired  已下线，仅保留历史记录（不探测）
+
+updated: 2026-01-01
+
+# ── 站点全局配置（运行 ./scripts/init.sh 自动填入必填三项）────────
+site:
+  # 必填三项（单节点起步只需填这三项）：
+  base_domain: example.com          # 你的根域名，新节点默认域名 <host>.<base_domain>
+  default_user: owner               # 主代理用户名（需与 modules/users.nix 一致）
+  acme_email: you@example.com       # ACME 证书通知邮箱（Let's Encrypt）
+
+  # 可选扩展 1：Cloudflare 订阅 Worker（不用就留空，本地 build/<user>/ 文件照样可用）
+  sub_domain: ""                    # 例：sub.example.com
+  sub_worker_name: baxian-sub
+
+  # 可选扩展 2：Cloudflare Fleet 仪表盘与节点自报（不用就留空，节点不会启动上报定时器）
+  fleet_domain: ""                  # 例：fleet.example.com（放在 Cloudflare Access 后面）
+  fleet_ingest_domain: ""           # 例：fleet-ingest.example.com（节点 SSHSIG 签名上报入口）
+  fleet_worker_name: baxian-fleet
+  fleet_d1_id: ""                   # Cloudflare D1 数据库 UUID
+  access_team: ""                   # 例：https://your-team.cloudflareaccess.com
+  access_aud: ""                    # Cloudflare Access Application Audience (AUD) Tag
+
+  # 可选扩展公共项：启用订阅或仪表盘时填写（均非机密，API token 放在 secrets/admin.sops.yaml）
+  cloudflare_account_id: ""
+  cloudflare_zone_id: ""
+
+  # 可选扩展 3：离线邮件告警（Resend；建议发件用独立子域名，避免接管根域名 MX）
+  alert_from: ""                    # 例：fleet@alert.example.com
+  alert_to: ""                      # 例：you@example.com
+
+  # 可选：多节点部署时的求值/构建机（留空时 deploy-fleet.sh 按内存自动挑选）
+  planner: ""
+  builder_x86: ""
+  builder_arm: ""
+
+# 配额与提醒阈值（仅仪表盘使用）
+quotas:
+  oracle_egress_tb_per_tenant: 10
+  alerts:
+    cert_days: 14
+    renewal_days: 60
+    egress_ratio: 0.8
+    disk_ratio: 0.9
+    mem_ratio: 0.9
+    stale_hours: 24
+    offline_warn_minutes: 30
+    offline_crit_minutes: 30
+
+# 可选：云账号台账（仅仪表盘展示，不写密码）
+accounts: []
+
+# 可选：域名到期台账（仅仪表盘提醒）
+domains: []
+
+# 节点清单（运行 ./scripts/add-host.sh 自动追加）
+hosts: []

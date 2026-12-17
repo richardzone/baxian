@@ -1,0 +1,24 @@
+{
+  "_generated": "由 scripts/fleet_yaml.py --write-json 从 fleet.yaml 生成，不要手改",
+  "site": {
+    "base_domain": "example.com",
+    "default_user": "owner",
+    "acme_email": "you@example.com",
+    "sub_domain": "",
+    "sub_worker_name": "baxian-sub",
+    "fleet_domain": "",
+    "fleet_ingest_domain": "",
+    "fleet_worker_name": "baxian-fleet",
+    "fleet_d1_id": "",
+    "access_team": "",
+    "access_aud": "",
+    "cloudflare_account_id": "",
+    "cloudflare_zone_id": "",
+    "alert_from": "",
+    "alert_to": "",
+    "planner": "",
+    "builder_x86": "",
+    "builder_arm": ""
+  },
+  "hosts": {}
+}

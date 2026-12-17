@@ -1,0 +1,47 @@
+# ── 密钥 ──────────────────────────────────────────────
+# 只有 *.sops.yaml（SOPS 加密后）允许入库。
+# 任何未加密的 secrets 文件一律拒绝。
+secrets.yaml
+secrets.yml
+*.secret.yaml
+*.secret.yml
+!*.sops.yaml
+!*.sops.yml
+!*.example.yaml
+!*.example.yml
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.crt
+age.key
+*.agekey
+
+# ── 客户端配置产物与临时构建输出（含明文凭据，绝不入库）──
+/build/
+/out/
+/reports/
+sing-box.json
+subscription/
+*.rendered.*
+
+# ── 运行时数据 ────────────────────────────────────────
+acme_data/
+*_data/
+
+# ── 编辑器与系统文件 ──────────────────────────────────
+.vscode/
+.idea/
+.DS_Store
+*.log
+*.bak
+
+# ── Python ───────────────────────────────────────────
+__pycache__/
+*.pyc
+
+# ── Nix ──────────────────────────────────────────────
+result
+result-*
+.direnv/
