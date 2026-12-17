@@ -14,11 +14,15 @@
 set -euo pipefail
 
 usage="用法: patch-host.sh <host> [--apply|--status|--reboot]"
+case "${1:-}" in
+  -h|--help) echo "$usage"; exit 0 ;;
+esac
 host="${1:?$usage}"; shift
 mode=report
 case "${1:-}" in
   "") ;;
   --apply|--status|--reboot) mode="${1#--}"; shift ;;
+  -h|--help) echo "$usage"; exit 0 ;;
   *) echo "未知参数: $1（${usage}）" >&2; exit 1 ;;
 esac
 [ $# -eq 0 ] || { echo "多余的参数: $*（${usage}）" >&2; exit 1; }

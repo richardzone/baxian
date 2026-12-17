@@ -8,7 +8,7 @@
 # 做的事：
 #   1. 如 ~/.ssh/config 没有该别名，追加 Host <host> 配置并验证 SSH + 免密 sudo
 #   2. 目标机装 Nix（复用了 deploy.sh --prepare-nix-only）
-#   3. 从目标机 SSH host key 推导 age 公钥（本机装有 ssh-to-age 时优先本机推导，零依赖远端辅助机），
+#   3. 从目标机 SSH host key 推导 age 公钥（优先本机 ssh-to-age，未安装时用内置纯 Python 零依赖推导），
 #      登记进 .sops.yaml（专属 secrets/hosts/<host> 规则 + 底部通用规则），跑 sops updatekeys
 #   4. 生成本机 REALITY 私钥、Hysteria2 obfs 密码、向 auth.acme-dns.io 注册专属 acme-dns 账号，
 #      加密写入 secrets/hosts/<host>.sops.yaml（仅 *admin 和 *<host> 可解），并核对 _acme-challenge CNAME
@@ -21,6 +21,9 @@
 set -euo pipefail
 
 usage="用法: add-host.sh <host> [--ssh user@addr --key <私钥>] [--system <x86_64-linux|aarch64-linux>] [--tag 名称] [--domain 域名] [--handshake 域名] [--rekey]"
+case "${1:-}" in
+  -h|--help) echo "$usage"; exit 0 ;;
+esac
 host="${1:?$usage}"; shift
 ssh_target="" key="" system="" tag="" domain="" handshake="www.microsoft.com" rekey=0
 while [ $# -gt 0 ]; do
@@ -42,9 +45,14 @@ if ! printf '%s\n' "$host" | grep -Eq '^[A-Za-z][A-Za-z0-9_-]*$'; then
   echo "错误：主机名「${host}」不合法，只能包含字母、数字、连字符和下划线，且须以字母开头" >&2
   exit 1
 fi
+if [ "$host" = "admin" ]; then
+  echo "错误：主机名不能为「admin」（会与 .sops.yaml 中的 &admin 锚点冲突）" >&2
+  exit 1
+fi
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO"
+umask 077
 export SOPS_AGE_KEY_FILE="${SOPS_AGE_KEY_FILE:-$HOME/.config/sops/age/keys.txt}"
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*" >&2; }
 
@@ -94,38 +102,89 @@ fi
 "$REPO/scripts/deploy.sh" "$host" --prepare-nix-only
 
 # ── 3. 从目标机 SSH host key 推导 age 公钥 ───────────────
-# 优先用本机 ssh-to-age（不依赖远端大内存辅助机，682 MB 微型实例也能直接接入）；
-# 本机没有时再看 AGE_HELPER / site.planner；最后内存足够时在目标机上 nix run。
+# 若本机装了 ssh-to-age 可优先使用；否则使用内置纯 Python 标准库实现
+# （RFC 8032 / Curve25519 Birational Map + Bech32），零外部依赖、不碰远端 nix run。
+ssh_ed25519_to_age_py() {
+  python3 -c '
+# BAXIAN_SSH_ED25519_TO_AGE_START
+import base64
+import struct
+import sys
+
+P = (1 << 255) - 19
+D = (-121665 * pow(121666, P - 2, P)) % P
+BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+
+
+def _polymod(values):
+    gen = (0x3B6A57B2, 0x26508E6D, 0x1EA119FA, 0x3D4233DD, 0x2A1462B3)
+    chk = 1
+    for v in values:
+        b = chk >> 25
+        chk = ((chk & 0x1FFFFFF) << 5) ^ v
+        for i in range(5):
+            if (b >> i) & 1:
+                chk ^= gen[i]
+    return chk
+
+
+def _bech32_encode(hrp: str, data_bytes: bytes) -> str:
+    acc, bits, data5 = 0, 0, []
+    for byte in data_bytes:
+        acc = (acc << 8) | byte
+        bits += 8
+        while bits >= 5:
+            bits -= 5
+            data5.append((acc >> bits) & 31)
+    if bits:
+        data5.append((acc << (5 - bits)) & 31)
+    hrp_exp = [ord(c) >> 5 for c in hrp] + [0] + [ord(c) & 31 for c in hrp]
+    pm = _polymod(hrp_exp + data5 + [0, 0, 0, 0, 0, 0]) ^ 1
+    checksum = [(pm >> (5 * (5 - i))) & 31 for i in range(6)]
+    return hrp + "1" + "".join(BECH32_CHARSET[d] for d in data5 + checksum)
+
+
+def ssh_ed25519_to_age(line: str) -> str:
+    parts = line.strip().split()
+    if len(parts) < 2 or parts[0] != "ssh-ed25519":
+        raise ValueError("仅支持 ssh-ed25519 公钥")
+    blob = base64.b64decode(parts[1], validate=True)
+    if len(blob) < 4:
+        raise ValueError("SSH 公钥数据过短")
+    (klen,) = struct.unpack(">I", blob[:4])
+    off = 4
+    if off + klen > len(blob) or blob[off : off + klen] != b"ssh-ed25519":
+        raise ValueError("SSH wire format 算法名不是 ssh-ed25519")
+    off += klen
+    if off + 4 > len(blob):
+        raise ValueError("SSH 公钥缺少密钥体长度")
+    (plen,) = struct.unpack(">I", blob[off : off + 4])
+    off += 4
+    if plen != 32 or off + plen != len(blob):
+        raise ValueError(f"Ed25519 公钥长度非法（期望 32，实际 {plen}）")
+    ed_pub = blob[off : off + 32]
+    y = int.from_bytes(ed_pub, "little") & ((1 << 255) - 1)
+    if y >= P or y == 1:
+        raise ValueError("Ed25519 公钥 y 坐标无效")
+    y2 = (y * y) % P
+    x2 = ((y2 - 1) * pow((D * y2 + 1) % P, P - 2, P)) % P
+    if x2 != 0 and pow(x2, (P - 1) // 2, P) != 1:
+        raise ValueError("Ed25519 公钥点不在曲线上")
+    u = ((1 + y) * pow((1 - y) % P, P - 2, P)) % P
+    return _bech32_encode("age", u.to_bytes(32, "little"))
+
+
+if __name__ == "__main__":
+    print(ssh_ed25519_to_age(sys.stdin.read()))
+# BAXIAN_SSH_ED25519_TO_AGE_END
+'
+}
+
 hk_line=$(ssh -n "$host" 'cat /etc/ssh/ssh_host_ed25519_key.pub')
 if command -v ssh-to-age >/dev/null 2>&1; then
   agekey=$(printf '%s\n' "$hk_line" | ssh-to-age)
 else
-  ram=$(python3 "$REPO/scripts/fleet_yaml.py" --get "$host" shape.ram_gb 2>/dev/null || true)
-  if [ -z "$ram" ]; then
-    ram=$(ssh -n "$host" "awk '/^MemTotal:/{printf \"%.2f\", \$2/1048576}' /proc/meminfo" 2>/dev/null || true)
-  fi
-  is_small=0
-  if [ -n "$ram" ] && awk -v r="$ram" 'BEGIN { exit !(r + 0 > 0 && r + 0 < 1) }'; then
-    is_small=1
-  fi
-  helper="${AGE_HELPER:-$(python3 "$REPO/scripts/fleet_yaml.py" --auto-planner 2>/dev/null || true)}"
-  if [ "$is_small" = 1 ]; then
-    if [ -n "$helper" ] && [ "$helper" != "$host" ]; then
-      log "${host} 内存约 ${ram} GB，在辅助机 ${helper} 上推导 age 公钥"
-      agekey=$(printf '%s\n' "$hk_line" \
-        | ssh -o BatchMode=yes -o ConnectTimeout=15 "$helper" '. /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
-          nix run nixpkgs#ssh-to-age 2>/dev/null') \
-        || { log "在 ${helper} 上推导 age 公钥失败；建议本机安装 ssh-to-age（brew install ssh-to-age）"; exit 1; }
-    else
-      log "${host} 内存不足 1 GB（${ram} GB），且本机未安装 ssh-to-age、也没有可用辅助机"
-      log "请先在本机安装 ssh-to-age（macOS: brew install ssh-to-age），或传 AGE_HELPER=<大内存节点>"
-      exit 1
-    fi
-  else
-    log "本机未安装 ssh-to-age，在 ${host} 上通过 nix run 推导 age 公钥"
-    agekey=$(ssh -n "$host" '. /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
-      nix run nixpkgs#ssh-to-age -- -i /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null')
-  fi
+  agekey=$(printf '%s\n' "$hk_line" | ssh_ed25519_to_age_py)
 fi
 
 case "$agekey" in
@@ -189,17 +248,6 @@ fi
 pubkey="" sid=""
 hf="secrets/hosts/${host}.sops.yaml"
 
-seal() {
-  local tmp="${hf}.tmp.$$"
-  if sops -e --filename-override "$hf" --input-type json --output-type yaml /dev/stdin > "$tmp"; then
-    mv "$tmp" "$hf"
-  else
-    rm -f "$tmp"
-    log "加密 ${hf} 失败（请检查 .sops.yaml 中这台的规则或公钥）"
-    exit 1
-  fi
-}
-
 register_acmedns() {
   local reg
   reg=$(curl -sS -m 20 -X POST https://auth.acme-dns.io/register) \
@@ -219,21 +267,123 @@ gen_reality_keypair() {
 if [ ! -s "$hf" ]; then
   reg=$(register_acmedns)
   kp=$(gen_reality_keypair)
-  priv=$(awk '/PrivateKey/{print $2}' <<<"$kp" | tr -d '\r')
-  pubkey=$(awk '/PublicKey/{print $2}' <<<"$kp" | tr -d '\r')
-  obfs=$(openssl rand -base64 32 | tr -dc 'A-Za-z0-9' | head -c 32)
-  sid=$(openssl rand -hex 8)
   mkdir -p secrets/hosts
-  printf '%s' "$reg" | jq -c --arg a "$priv" --arg b "$obfs" \
-    '{reality_private_key: $a, hysteria2_obfs: $b,
-      acmedns_username: .username, acmedns_password: .password, acmedns_subdomain: .subdomain}' | seal
-  unset kp priv obfs reg
+  pair=$(printf '%s\n---BAXIAN-SEP---\n%s\n' "$reg" "$kp" | python3 -c '
+import json
+import os
+import secrets
+import string
+import subprocess
+import sys
+from pathlib import Path
+
+hf = Path(sys.argv[1])
+raw = sys.stdin.read()
+reg_str, kp_str = raw.split("\n---BAXIAN-SEP---\n", 1)
+reg = json.loads(reg_str)
+priv = pub = ""
+for line in kp_str.splitlines():
+    parts = line.strip().split()
+    if len(parts) >= 2 and "PrivateKey" in parts[0]:
+        priv = parts[1]
+    elif len(parts) >= 2 and "PublicKey" in parts[0]:
+        pub = parts[1]
+if not priv or not pub:
+    raise SystemExit("解析 sing-box generate reality-keypair 输出失败")
+
+alphabet = string.ascii_letters + string.digits
+obfs = "".join(secrets.choice(alphabet) for _ in range(32))
+sid = secrets.token_hex(8)
+payload = {
+    "reality_private_key": priv,
+    "hysteria2_obfs": obfs,
+    "acmedns_username": reg["username"],
+    "acmedns_password": reg["password"],
+    "acmedns_subdomain": reg["subdomain"],
+}
+tmp = hf.parent / f"{hf.name}.tmp.{os.getpid()}"
+try:
+    res = subprocess.run(
+        [
+            "sops", "-e",
+            "--filename-override", str(hf),
+            "--input-type", "json",
+            "--output-type", "yaml",
+            "/dev/stdin",
+        ],
+        input=json.dumps(payload),
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    if "ENC[" not in res.stdout:
+        raise SystemExit(f"加密 {hf} 校验失败：未检测到 ENC[")
+    tmp.write_text(res.stdout, encoding="utf-8")
+    os.replace(tmp, hf)
+except subprocess.CalledProcessError as e:
+    err = (e.stderr or "").strip()
+    raise SystemExit(f"加密 {hf} 失败（请检查 .sops.yaml 中这台的规则或公钥）：{err}")
+finally:
+    if tmp.exists():
+        tmp.unlink()
+
+print(f"{pub}\t{sid}")
+' "$hf")
+  unset kp reg
+  IFS=$'\t' read -r pubkey sid <<<"$pair"
+  unset pair
   log "已生成 ${host} 的 REALITY 私钥、Hysteria2 obfs 和 acme-dns 账号（${hf}）"
 elif ! sops -d --extract '["acmedns_username"]' "$hf" >/dev/null 2>&1; then
   reg=$(register_acmedns)
-  sops -d --output-type json "$hf" \
-    | jq -c --argjson r "$(printf '%s' "$reg" | jq -c '{acmedns_username: .username, acmedns_password: .password, acmedns_subdomain: .subdomain}')" '. + $r' \
-    | seal
+  printf '%s' "$reg" | python3 -c '
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+hf = Path(sys.argv[1])
+reg = json.loads(sys.stdin.read())
+try:
+    dec = subprocess.run(
+        ["sops", "-d", "--output-type", "json", str(hf)],
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+except subprocess.CalledProcessError as e:
+    err = (e.stderr or "").strip()
+    raise SystemExit(f"解密 {hf} 失败：{err}")
+data = json.loads(dec.stdout)
+data["acmedns_username"] = reg["username"]
+data["acmedns_password"] = reg["password"]
+data["acmedns_subdomain"] = reg["subdomain"]
+tmp = hf.parent / f"{hf.name}.tmp.{os.getpid()}"
+try:
+    res = subprocess.run(
+        [
+            "sops", "-e",
+            "--filename-override", str(hf),
+            "--input-type", "json",
+            "--output-type", "yaml",
+            "/dev/stdin",
+        ],
+        input=json.dumps(data),
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    if "ENC[" not in res.stdout:
+        raise SystemExit(f"加密 {hf} 校验失败：未检测到 ENC[")
+    tmp.write_text(res.stdout, encoding="utf-8")
+    os.replace(tmp, hf)
+except subprocess.CalledProcessError as e:
+    err = (e.stderr or "").strip()
+    raise SystemExit(f"加密 {hf} 失败：{err}")
+finally:
+    if tmp.exists():
+        tmp.unlink()
+' "$hf"
   unset reg
   log "已为 ${host} 补上 acme-dns 账号（${hf}）"
 else
@@ -264,37 +414,60 @@ if [ -f "$f" ]; then
 else
   [ -n "$pubkey" ] || { log "${hf} 已有密钥但没有 ${f}，公钥无从得知；确认未部署过可删掉 ${hf} 重跑"; exit 1; }
   os=$(ssh -n "$host" '. /etc/os-release; echo "$ID $PRETTY_NAME"')
-  any_distro=""
-  case "${os%% *}" in
-    nixos|ubuntu|debian) ;;
-    *) any_distro="  # system-manager 默认只允许 NixOS / Ubuntu / Debian；${os#* } 需显式放开
-  system-manager.allowAnyDistro = true;
-" ;;
-  esac
-  cat > "$f" <<EOF
-{ ... }:
+  python3 - "$f" "$tag" "$system" "$os" "$handshake" "$sid" "$pubkey" <<'PY'
+import datetime
+import sys
+from pathlib import Path
 
-# ${tag} · ${system} · ${os#* }
-# 由 scripts/add-host.sh 生成于 $(date +%F)。域名与上线状态在 fleet.yaml 维护。
-{
-${any_distro}  baxian.proxy = {
+out_path, tag, system, os_line, handshake, sid, pubkey = sys.argv[1:8]
+os_id, _, os_pretty = os_line.partition(" ")
+if not os_pretty:
+    os_pretty = os_id
+
+def nix_escape(s: str) -> str:
+    return (
+        s.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("${", "\\${")
+        .replace("\r", " ")
+        .replace("\n", " ")
+    )
+
+def comment_safe(s: str) -> str:
+    return s.replace("\r", " ").replace("\n", " ")
+
+any_distro = ""
+if os_id not in ("nixos", "ubuntu", "debian"):
+    any_distro = (
+        f"  # system-manager 默认只允许 NixOS / Ubuntu / Debian；{comment_safe(os_pretty)} 需显式放开\n"
+        "  system-manager.allowAnyDistro = true;\n"
+    )
+
+content = f"""{{ ... }}:
+
+# {comment_safe(tag)} · {comment_safe(system)} · {comment_safe(os_pretty)}
+# 由 scripts/add-host.sh 生成于 {datetime.date.today().isoformat()}。域名与上线状态在 fleet.yaml 维护。
+{{
+{any_distro}  baxian.proxy = {{
     enable = true;
-    tag = "${tag}";
+    tag = "{nix_escape(tag)}";
 
-    protocols = {
+    protocols = {{
       tuic = false;
       naive = false;
-    };
+    }};
 
-    realityHandshake = "${handshake}";
-    realityShortId = "${sid}";
-    realityPublicKey = "${pubkey}";
+    realityHandshake = "{nix_escape(handshake)}";
+    realityShortId = "{nix_escape(sid)}";
+    realityPublicKey = "{nix_escape(pubkey)}";
 
     # 默认关闭按用户流量统计以直接命中官方预编译 sing-box 缓存（开启后会从源码编译）
     stats.enable = false;
-  };
-}
-EOF
+  }};
+}}
+"""
+Path(out_path).write_text(content, encoding="utf-8")
+PY
   log "已生成 ${f}"
 fi
 
@@ -388,6 +561,9 @@ esac
 python3 scripts/fleet_yaml.py --write-json
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   git add .sops.yaml secrets/secrets.sops.yaml "secrets/hosts/${host}.sops.yaml" "$f" fleet.yaml fleet.json
+fi
+if [ -n "$ram_gb" ] && awk -v r="$ram_gb" 'BEGIN { exit !(r + 0 > 0 && r + 0 < 0.85) }'; then
+  log "提示：${host} 内存约 ${ram_gb} GB（< 0.85 GB 微型实例），部署构建时请使用 --builder <同架构大内存节点>（首次未上线服务时可用 ALLOW_SMALL_BUILD=1）"
 fi
 log "完成。请先配置 DNS（A 记录 + _acme-challenge CNAME）并提交 git，然后运行："
 log "  ./scripts/deploy.sh ${host} --build"

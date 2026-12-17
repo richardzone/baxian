@@ -23,11 +23,12 @@ def script_text():
     return body[:body.index("\n    '';")]
 
 
-def run(singbox_check_ok=True, live_same=False, missing_field=False, no_host_file=False):
+def run(singbox_check_ok=True, live_same=False, missing_field=False, no_host_file=False, check_mode=True):
     with tempfile.TemporaryDirectory() as tmp:
         t = Path(tmp)
         (t / "run").mkdir()
         (t / "bin").mkdir()
+        (t / "tmpbase").mkdir()
         (t / "tpl.json").write_text(json.dumps(TEMPLATE))
         secrets = json.loads(json.dumps(SECRETS))
         if missing_field:
@@ -60,9 +61,17 @@ def run(singbox_check_ok=True, live_same=False, missing_field=False, no_host_fil
             live.write_text(out)
         else:
             live.write_text('{"old": true}\n')
-        env = dict(os.environ, PATH=f"{t}/bin:" + os.environ["PATH"], SINGBOX_CHECK="ok" if singbox_check_ok else "fail")
-        r = subprocess.run(["bash", "-c", text, "baxian-render-config", "--check"], env=env, text=True, capture_output=True)
+        env = dict(
+            os.environ,
+            PATH=f"{t}/bin:" + os.environ["PATH"],
+            SINGBOX_CHECK="ok" if singbox_check_ok else "fail",
+            RENDER_TMP_BASE=str(t / "tmpbase"),
+        )
+        args = ["bash", "-c", text, "baxian-render-config"] + (["--check"] if check_mode else [])
+        r = subprocess.run(args, env=env, text=True, capture_output=True)
         calls = (t / "singbox.calls").read_text() if (t / "singbox.calls").exists() else ""
+        run.last_run_files = sorted(p.name for p in (t / "run").iterdir())
+        run.last_tmpbase_files = sorted(p.name for p in (t / "tmpbase").iterdir())
         return r.returncode, r.stdout + r.stderr, calls, live.read_text()
 
 
@@ -97,6 +106,12 @@ class RenderCheck(unittest.TestCase):
         rc, out, calls, _ = run(missing_field=True)
         self.assertEqual(rc, 1, out)
         self.assertEqual(calls, "")
+        self.assertEqual(run.last_tmpbase_files, [])
+
+    def test_normal_mode_cleans_plaintext_temp_files_on_failure(self):
+        rc, out, _, _ = run(missing_field=True, check_mode=False)
+        self.assertEqual(rc, 1, out)
+        self.assertEqual(run.last_run_files, ["config.json"])
 
 
 if __name__ == "__main__":

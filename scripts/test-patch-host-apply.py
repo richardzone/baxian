@@ -27,6 +27,12 @@ def run_patch(args, ssh_script):
 
 
 class PatchHostApplyTests(unittest.TestCase):
+    def test_help_flag_as_first_arg(self):
+        for flag in ("-h", "--help"):
+            p = subprocess.run([BASH, str(PATCH_SH), flag], capture_output=True, text=True, timeout=15)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn("patch-host.sh", p.stdout)
+
     def test_invalid_arguments_rejected(self):
         rc, _, err, _ = run_patch(["node1", "--bogus"], "exit 0")
         self.assertNotEqual(rc, 0)

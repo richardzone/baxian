@@ -52,7 +52,7 @@
 
 ## 6. `deploy.sh` 拒绝构建：「只有 0.67 GB 内存，不在它上面构建」
 
-- 1 GB 以下的微型实例（如 Oracle E2.1.Micro）在本机做 Nix 求值/构建容易 OOM 杀掉正在跑的服务。
+- 0.85 GB 以下的微型实例（如 512 MB / 682 MB 的 Oracle E2.1.Micro）在本机做 Nix 求值/构建容易 OOM 杀掉正在跑的服务（标称 1 GB 实测 ~0.95 GB 的常规 VPS 不会被拦）。
 - 解决：
   - 已有同架构大内存节点时：`./scripts/deploy.sh <micro> --builder <big-host>`；
   - 只有这一台机器、且服务**尚未上线**时：先跑 `./scripts/deploy.sh <micro> --prepare` 补齐 swap，再用 `ALLOW_SMALL_BUILD=1 ./scripts/deploy.sh <micro>` 放行。
@@ -65,7 +65,7 @@
 ## 8. `secrets/hosts/<host>.sops.yaml` 构建报错「有 N 个收件人，应该只有 admin 和 `<host>`」
 
 - 说明 `.sops.yaml` 里缺少该节点专属的 `path_regex: secrets/hosts/<host>\.sops\.ya?ml$` 规则（或顺序排在了通用规则后面），导致它被加密给了所有节点。
-- 解决：重跑 `./scripts/add-host.sh <host>` 补齐规则，然后执行 `sops rotate -i secrets/hosts/<host>.sops.yaml` 更换数据密钥（如果之前提交过被全 fleet 共享的旧密文，建议轮换该节点密钥）。
+- 解决：重跑 `./scripts/add-host.sh <host>` 补齐规则，然后执行 `SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt sops rotate -i secrets/hosts/<host>.sops.yaml` 更换数据密钥（如果之前提交过被全 fleet 共享的旧密文，建议轮换该节点密钥）。
 
 ## 9. Oracle Linux 8 报错 `203/EXEC` 或 `238/STATE_DIRECTORY`
 

@@ -26,6 +26,14 @@ hosts:
     stack: system-manager
     status: live
     ssh: micro1
+  - name: vps1g
+    domain: vps1g.demo.invalid
+    shape:
+      arch: x86_64
+      ram_gb: 0.95
+    stack: system-manager
+    status: live
+    ssh: vps1g
   - name: big-x86
     domain: big-x86.demo.invalid
     shape:
@@ -59,7 +67,7 @@ def make_temp_repo(tmp: Path, sync_json=True, git_track=True):
         (repo / "fleet.json").write_text('{"hosts":{}}\n', encoding="utf-8")
     (repo / ".sops.yaml").write_text("keys: []\n", encoding="utf-8")
     (repo / "secrets/secrets.sops.yaml").write_text("users:\n  owner: ENC[AES256_GCM,data:x]\n", encoding="utf-8")
-    for h in ("micro1", "big-x86", "big-arm"):
+    for h in ("micro1", "vps1g", "big-x86", "big-arm"):
         (repo / "hosts-sm" / f"{h}.nix").write_text("{ ... }: {}\n", encoding="utf-8")
         (repo / "secrets/hosts" / f"{h}.sops.yaml").write_text(
             "reality_private_key: ENC[AES256_GCM,data:x]\nsops:\n  age:\n    - recipient: age1a\n    - recipient: age1b\n",
@@ -124,9 +132,15 @@ class SmallHostGuard(unittest.TestCase):
                 self.assertNotBlocked("micro1", *args)
 
     def test_big_hosts_pass(self):
-        for host in ("big-x86", "big-arm"):
+        for host in ("vps1g", "big-x86", "big-arm"):
             with self.subTest(host=host):
                 self.assertNotBlocked(host, "--build")
+
+    def test_help_flag_as_first_arg(self):
+        for flag in ("-h", "--help"):
+            p = subprocess.run([BASH, str(DEPLOY), flag], capture_output=True, text=True, timeout=15)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn("deploy.sh", p.stdout)
 
     def test_unsynced_fleet_json_blocked_before_ssh(self):
         rc, err, calls = run("big-x86", "--build", sync_json=False)

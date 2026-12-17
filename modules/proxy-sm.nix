@@ -25,11 +25,18 @@ let
 
   inherit (parts) inbounds naivePort dedicatedList activeUsers;
 
+  # system-manager 不像 NixOS 提供顶层 assertions 选项，这里显式求值 proxy-lib.nix 的断言；
+  # 任一断言失败即在求值期抛出清晰中文错误，阻止生成非法配置或非法 nftables 端口区间。
+  assertChecked = lib.foldl'
+    (acc: a: if a.assertion then acc else throw "baxian.proxy 配置断言失败：${a.message}")
+    true
+    (lib'.mkAssertions { inherit cfg activeUsers naivePort; });
+
   singboxPkg = lib'.mkPackage { inherit pkgs lib cfg; };
 
   # 配置骨架：结构完整，密钥位置是占位符，可以安全进 world-readable 的 nix store。
-  configTemplate = pkgs.writeText "sing-box-template.json"
-    (builtins.toJSON (lib'.mkSettings { inherit cfg inbounds activeUsers; }));
+  configTemplate = builtins.seq assertChecked (pkgs.writeText "sing-box-template.json"
+    (builtins.toJSON (lib'.mkSettings { inherit cfg inbounds activeUsers; })));
 
   # 构建时校验：检查本机专属密钥是否加密且仅有 2 个收件人（admin + 本机），并用假凭据跑 sing-box check。
   configCheck = pkgs.runCommand "baxian-sing-box-config-check" { nativeBuildInputs = [ pkgs.jq ]; } ''
@@ -87,8 +94,18 @@ let
       if [ "''${1:-}" = --check ]; then
         check=1
         live="$run_dir/config.json"
-        run_dir=$(mktemp -d)
+        if [ -n "''${RENDER_TMP_BASE:-}" ]; then
+          tmp_base="$RENDER_TMP_BASE"
+        elif [ -d /run ] && [ -w /run ]; then
+          tmp_base=/run
+        else
+          tmp_base="''${TMPDIR:-/tmp}"
+        fi
+        run_dir=$(mktemp -d "''${tmp_base%/}/baxian-check.XXXXXX")
         trap 'rm -rf "$run_dir"' EXIT
+      else
+        mkdir -p "$run_dir"
+        trap 'rm -f "$run_dir/age.key" "$run_dir/shared.json" "$run_dir/host.json" "$run_dir/secrets.json" "$run_dir/config.json.new" "$run_dir/config.json.tmp"' EXIT
       fi
       mkdir -p "$run_dir"
 
@@ -162,7 +179,7 @@ let
         ${lib.concatMapStringsSep "\n        "
           (r: "udp dport ${toString r.from}-${toString r.to} accept") fw.udpRanges}
       }
-      ${lib.optionalString cfg.protocols.hysteria2 ''
+      ${lib.optionalString (cfg.protocols.hysteria2 && cfg.hysteria2HopEnd > cfg.hysteria2HopStart) ''
       chain prerouting {
         type nat hook prerouting priority dstnat; policy accept;
         udp dport ${toString (cfg.hysteria2HopStart + 1)}-${toString cfg.hysteria2HopEnd} redirect to :${toString cfg.hysteria2Port}
@@ -175,7 +192,7 @@ let
     tcp = map toString fw.tcp;
     udp = map toString fw.udp
       ++ map (r: "${toString r.from}-${toString r.to}") fw.udpRanges
-      ++ lib.optional cfg.protocols.hysteria2
+      ++ lib.optional (cfg.protocols.hysteria2 && cfg.hysteria2HopEnd > cfg.hysteria2HopStart)
            "${toString (cfg.hysteria2HopStart + 1)}-${toString cfg.hysteria2HopEnd}";
   };
 
@@ -216,9 +233,10 @@ in
 {
   imports = [ ./proxy-options.nix ];
 
-  config = mkIf cfg.enable {
+  config = mkIf cfg.enable (assert assertChecked; {
 
-    environment.systemPackages = [ singboxPkg renderConfig ];
+    environment.systemPackages = [ singboxPkg renderConfig ]
+      ++ lib.optional cfg.stats.enable pkgs.grpcurl;
     environment.etc."baxian/secrets.sops.yaml".source = secretsFile;
     environment.etc."baxian/host-secrets.sops.yaml" = mkIf hasHostSecrets { source = hostSecretsFile; };
     environment.etc."baxian/config-check".source = configCheck;
@@ -339,5 +357,5 @@ in
         MaxRetentionSec=${toString cfg.auditRetentionDays}day
       '';
     };
-  };
+  });
 }

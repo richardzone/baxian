@@ -31,12 +31,28 @@ sys.path.insert(0, str(REPO / "scripts"))
 import fleet_yaml  # noqa: E402
 
 
+_NIX_STRIP_RE = re.compile(r'"(?:\\.|[^"\\])*"|#[^\n]*|/\*.*?\*/', re.DOTALL)
+
+
+def _unescape_nix_str(raw: str) -> str:
+    escapes = {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\", "$": "$"}
+    out, i = [], 0
+    while i < len(raw):
+        if raw[i] == "\\" and i + 1 < len(raw) and raw[i + 1] in escapes:
+            out.append(escapes[raw[i + 1]])
+            i += 2
+        else:
+            out.append(raw[i])
+            i += 1
+    return "".join(out)
+
+
 def nix_attrs(path):
     text = path.read_text(encoding="utf-8")
-    text = re.sub(r"#.*?$", "", text, flags=re.MULTILINE)
+    text = _NIX_STRIP_RE.sub(lambda m: m.group(0) if m.group(0).startswith('"') else "", text)
     attrs = {}
-    for m in re.finditer(r'(\w+)\s*=\s*"([^"]*)"\s*;', text):
-        attrs[m.group(1)] = m.group(2)
+    for m in re.finditer(r'(\w+)\s*=\s*"((?:\\.|[^"\\])*)"\s*;', text):
+        attrs[m.group(1)] = _unescape_nix_str(m.group(2))
     for m in re.finditer(r"(\w+)\s*=\s*(\d+)\s*;", text):
         attrs.setdefault(m.group(1), int(m.group(2)))
     for m in re.finditer(r"(\w+)\s*=\s*(true|false)\s*;", text):
@@ -190,9 +206,14 @@ def dedicated_index(user, uperm, users=None):
 
 
 def sops_json(path: Path) -> dict:
+    env = os.environ.copy()
+    if not env.get("SOPS_AGE_KEY_FILE"):
+        default_key = Path.home() / ".config" / "sops" / "age" / "keys.txt"
+        if default_key.is_file():
+            env["SOPS_AGE_KEY_FILE"] = str(default_key)
     try:
         out = subprocess.run(["sops", "-d", "--output-type", "json", str(path)],
-                             capture_output=True, text=True, check=True)
+                             env=env, capture_output=True, text=True, check=True)
     except FileNotFoundError:
         sys.exit("找不到 sops 命令。macOS 可运行：brew install sops")
     except subprocess.CalledProcessError as e:
@@ -512,6 +533,7 @@ def build_clash(user, uperm, hosts, secrets, users=None):
 
 
 def main():
+    os.umask(0o077)
     ap = argparse.ArgumentParser(description="生成客户端配置")
     ap.add_argument("user", nargs="?", help="用户名（留空则取 fleet.yaml 的 site.default_user）")
     ap.add_argument("--format", choices=["all", "links", "singbox", "clash", "uris"], default="all")

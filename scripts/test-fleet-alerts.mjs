@@ -213,6 +213,38 @@ try {
   assert.equal(mails.length, count + 1);
   assert.match(mails.at(-1).subject, /已恢复/);
   console.log('ok real offline, failed-send retry, stable offline key and recovery');
+
+  // 页面域名 Access JWT fail-closed：非 GET/HEAD -> 405，缺头 / 空 kid / 缺 kid -> 403（且不触发 fetch）
+  const dashEnv = {
+    ...env,
+    ACCESS_TEAM: 'https://demo.cloudflareaccess.com',
+    ACCESS_AUD: '0'.repeat(64),
+  };
+  let jwksFetched = 0;
+  globalThis.fetch = async () => { jwksFetched++; return new Response('{"keys":[]}', { status: 200 }); };
+  const b64url = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
+
+  const rPost = await worker.fetch(new Request('https://fleet.example.invalid/api/status', { method: 'POST' }), dashEnv);
+  assert.equal(rPost.status, 405, 'non-GET on dashboard must return 405');
+
+  const rNoHdr = await worker.fetch(new Request('https://fleet.example.invalid/api/status'), dashEnv);
+  assert.equal(rNoHdr.status, 403, 'missing cf-access-jwt-assertion must return 403');
+
+  const jwtEmptyKid = `${b64url({ alg: 'RS256', kid: '' })}.${b64url({ aud: [dashEnv.ACCESS_AUD], iss: dashEnv.ACCESS_TEAM, exp: now + 600 })}.sig`;
+  const rEmptyKid = await worker.fetch(
+    new Request('https://fleet.example.invalid/api/status', { headers: { 'cf-access-jwt-assertion': jwtEmptyKid } }),
+    dashEnv,
+  );
+  assert.equal(rEmptyKid.status, 403, 'empty kid JWT must return 403');
+
+  const jwtMissingKid = `${b64url({ alg: 'RS256' })}.${b64url({ aud: [dashEnv.ACCESS_AUD], iss: dashEnv.ACCESS_TEAM, exp: now + 600 })}.sig`;
+  const rMissingKid = await worker.fetch(
+    new Request('https://fleet.example.invalid/api/status', { headers: { 'cf-access-jwt-assertion': jwtMissingKid } }),
+    dashEnv,
+  );
+  assert.equal(rMissingKid.status, 403, 'missing kid JWT must return 403');
+  assert.equal(jwksFetched, 0, 'invalid/empty kid must fail closed before fetching JWKS');
+  console.log('ok dashboard Access JWT fail-closed (missing header, empty/missing kid, non-GET)');
 } finally {
   globalThis.fetch = oldFetch;
   Date.now = oldNow;

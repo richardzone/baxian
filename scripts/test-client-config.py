@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+import fleet_yaml  # noqa: E402
 
 
 def load(path):
@@ -118,9 +119,56 @@ class ClientConfigTests(unittest.TestCase):
                 return cc.load_users()
 
     def test_repo_default_users_nix_parses(self):
+        default_user = (fleet_yaml.load(ROOT / "fleet.yaml").get("site") or {}).get("default_user")
+        self.assertTrue(default_user, "fleet.yaml 缺少 site.default_user")
         users = cc.load_users()
-        self.assertIn("owner", users)
-        self.assertTrue(users["owner"]["enabled"])
+        self.assertIn(default_user, users)
+        self.assertTrue(users[default_user]["enabled"])
+
+    def test_nix_attrs_preserves_hash_and_escapes_in_strings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "node.nix"
+            p.write_text(
+                '{ ... }: {\n'
+                '  baxian.proxy = {\n'
+                '    tag = "SG #1 \\"vip\\" \\${x} \\\\ node"; # trailing comment\n'
+                '    realityPort = 443; # inline comment\n'
+                '    tuic = false;\n'
+                '  };\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            attrs = cc.nix_attrs(p)
+            self.assertEqual(attrs["tag"], 'SG #1 "vip" ${x} \\ node')
+            self.assertEqual(attrs["realityPort"], 443)
+            self.assertFalse(attrs["tuic"])
+
+    def test_sops_json_falls_back_to_default_age_key_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            key = home / ".config/sops/age/keys.txt"
+            key.parent.mkdir(parents=True)
+            key.write_text("# stub\n", encoding="utf-8")
+            seen = {}
+
+            def fake_run(cmd, *, env=None, **kwargs):
+                seen["env"] = dict(env or {})
+                return subprocess.CompletedProcess(cmd, 0, stdout='{"ok": true}', stderr="")
+
+            clean_env = {k: v for k, v in os.environ.items() if k != "SOPS_AGE_KEY_FILE"}
+            with patch.dict(os.environ, clean_env, clear=True), \
+                    patch.object(Path, "home", return_value=home), \
+                    patch.object(cc.subprocess, "run", side_effect=fake_run):
+                self.assertEqual(cc.sops_json(Path("/fake/secrets.sops.yaml")), {"ok": True})
+                self.assertEqual(seen["env"].get("SOPS_AGE_KEY_FILE"), str(key))
+
+            # 若调用方显式指定了 SOPS_AGE_KEY_FILE，则不被覆盖
+            explicit = str(home / "custom.txt")
+            with patch.dict(os.environ, {**clean_env, "SOPS_AGE_KEY_FILE": explicit}, clear=True), \
+                    patch.object(Path, "home", return_value=home), \
+                    patch.object(cc.subprocess, "run", side_effect=fake_run):
+                cc.sops_json(Path("/fake/secrets.sops.yaml"))
+                self.assertEqual(seen["env"].get("SOPS_AGE_KEY_FILE"), explicit)
 
     def test_boolean_whitespace_comments_and_strings(self):
         users = self.parse('''    alice = {

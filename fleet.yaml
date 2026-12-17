@@ -28,7 +28,7 @@
 # status 取值：
 #   live     已部署且冒烟测试通过，进客户端配置与订阅
 #   pending  已接入待验证，不进订阅（smoke-test.sh 可测）
-#   planned  规划中，机器尚未创建（不探测）
+#   planned  规划中，机器尚未创建（不进 fleet.json、不探测）
 #   retired  已下线，仅保留历史记录（不探测）
 
 updated: 2026-01-01

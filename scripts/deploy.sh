@@ -12,7 +12,7 @@
 #
 # 安全与稳定性机制：
 #   - 部署前检查 fleet.json 与 fleet.yaml 同步、关键文件均已被 git 跟踪、secrets 均已 SOPS 加密且 host 密钥仅 2 个收件人
-#   - 拒绝在 shape.ram_gb < 1 的微型实例上本机构建（防止 OOM；可用 --builder 或 ALLOW_SMALL_BUILD=1）
+#   - 拒绝在 shape.ram_gb < 0.85 的微型实例上本机构建（拦 512 MB / 682 MB，不误伤标称 1 GB 实测 ~0.95 GB；可用 --builder 或 ALLOW_SMALL_BUILD=1）
 #   - 构建通过 systemd-run 脱离 SSH 运行，断网不影响构建
 #   - 激活前先登记 system-manager profile 与 GC root，避免每周 Nix GC 误删在跑闭包
 #   - 仅当渲染后的 sing-box 配置确实变化时才重启 sing-box；配置渲染/校验失败不重启、不写 deployed
@@ -22,6 +22,9 @@
 set -euo pipefail
 
 usage="用法: deploy.sh <host> [--build|--status|--follow|--prepare|--prepare-nix-only|--activate <store path>] [--builder <host>] [--force]"
+case "${1:-}" in
+  -h|--help) echo "$usage"; exit 0 ;;
+esac
 host="${1:?$usage}"
 shift
 mode="switch"
@@ -42,12 +45,13 @@ builder="${builder:-$host}"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# 小内存保护：shape.ram_gb < 1 的机器不在本机构建，防止 OOM 杀掉在跑的 sing-box。
+# 小内存保护：shape.ram_gb < 0.85 的微型实例不在本机构建，防止 OOM 杀掉在跑的 sing-box
+# （标称 1 GB VPS 实测 MemTotal 常为 0.93-0.96 GB，不会被误拦）。
 case "$mode" in
   switch|--build)
     if [ "${ALLOW_SMALL_BUILD:-0}" != 1 ]; then
       ram=$(python3 "$REPO_ROOT/scripts/fleet_yaml.py" --get "$builder" shape.ram_gb 2>/dev/null || true)
-      if [ -n "$ram" ] && awk -v r="$ram" 'BEGIN { exit !(r + 0 > 0 && r + 0 < 1) }'; then
+      if [ -n "$ram" ] && awk -v r="$ram" 'BEGIN { exit !(r + 0 > 0 && r + 0 < 0.85) }'; then
         arch=$(python3 "$REPO_ROOT/scripts/fleet_yaml.py" --get "$builder" shape.arch 2>/dev/null || true)
         suggested=""
         if [ -n "$arch" ]; then

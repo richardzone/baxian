@@ -47,9 +47,9 @@
 3. **默认关闭 `stats.enable`（避免长时间源码编译）**：
    - `modules/proxy-options.nix` 默认 `stats.enable = false`，直接命中 `cache.nixos.org` 预编译二进制。
    - 除非用户明确要求按人头流量统计（`traffic-report.py`）且构建机内存 + swap 充足，不要把 `stats.enable` 改成 `true`。
-4. **小内存机器（`< 1 GB` RAM）防 OOM**：
-   - `shape.ram_gb < 1` 的机器不要本机构建或求值，使用 `--builder <同架构大内存节点>`；多节点部署用 `./scripts/deploy-fleet.sh`。
-   - 推导 age 公钥时 `add-host.sh` 优先使用本机 `ssh-to-age`，避免在微型实例上跑 `nix run`。
+4. **小内存机器（`< 0.85 GB` RAM）防 OOM**：
+   - `shape.ram_gb < 0.85` 的微型实例（如 512 MB / 682 MB；标称 1 GB 实测 ~0.95 GB 不受影响）不要本机构建或求值，使用 `--builder <同架构大内存节点>`；多节点部署用 `./scripts/deploy-fleet.sh`。
+   - 推导 age 公钥时 `add-host.sh` 优先使用本机 `ssh-to-age`，未安装时直接走内置纯 Python 零依赖实现，不在微型实例上跑 `nix run`。
 5. **macOS bash 3.2 兼容**：
    - 本仓库所有 `scripts/*.sh` 必须通过 macOS 系统自带 `/bin/bash -n` 检查，不使用 bash 4+ 专属语法（如 `declare -A`）。
 6. **Oracle Linux 8 / SELinux**：

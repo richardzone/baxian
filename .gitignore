@@ -1,10 +1,18 @@
 # ── 密钥 ──────────────────────────────────────────────
-# 只有 *.sops.yaml（SOPS 加密后）允许入库。
+# 只有 *.sops.yaml（SOPS 加密后）和 *.example.yaml 允许入库。
 # 任何未加密的 secrets 文件一律拒绝。
 secrets.yaml
 secrets.yml
 *.secret.yaml
 *.secret.yml
+secrets/*.yaml
+secrets/*.yml
+secrets/**/*.yaml
+secrets/**/*.yml
+!secrets/*.sops.yaml
+!secrets/**/*.sops.yaml
+!secrets/*.example.yaml
+!secrets/*.example.yml
 !*.sops.yaml
 !*.sops.yml
 !*.example.yaml

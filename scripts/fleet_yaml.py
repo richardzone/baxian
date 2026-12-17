@@ -171,7 +171,8 @@ def load(path: Path | str | None = None, force_subset: bool = False) -> dict:
 
 
 PROBE_SKIP = {"retired", "planned"}
-NIX_STATUSES = {"live", "pending", "planned"}   # 进 flake 的机器（对应 hosts-sm/<name>.nix）
+NIX_STATUSES = {"live", "pending"}   # 进 flake 的机器（对应 hosts-sm/<name>.nix；planned 尚未建文件）
+SMALL_RAM_GB = 0.85                  # 低于此值视为微型实例（拦 512 MB / 682 MB，不误伤标称 1 GB 实测 ~0.95 GB）
 
 
 def probe_targets(fleet: dict):
@@ -231,8 +232,8 @@ def auto_planner(fleet: dict) -> str:
     if not cands:
         return ""
     cands.sort(key=lambda h: (-_ram_gb(h), h["name"]))
-    # 至少优先挑 >= 1 GB 的机器；若所有机器未填内存（-1）或均 < 1 GB，只返回非明确小内存机器
-    big = [h for h in cands if _ram_gb(h) >= 1.0 or _ram_gb(h) < 0]
+    # 至少优先挑 >= 0.85 GB 的机器（不误伤标称 1 GB 实测 ~0.95 GB）；若均未填内存（-1）也允许，排除明确微型实例
+    big = [h for h in cands if _ram_gb(h) >= SMALL_RAM_GB or _ram_gb(h) < 0]
     return big[0]["name"] if big else ""
 
 
@@ -252,7 +253,7 @@ def auto_builder(fleet: dict, arch: str) -> str:
     if not cands:
         return ""
     cands.sort(key=lambda h: (-_ram_gb(h), h["name"]))
-    big = [h for h in cands if _ram_gb(h) >= 1.0 or _ram_gb(h) < 0]
+    big = [h for h in cands if _ram_gb(h) >= SMALL_RAM_GB or _ram_gb(h) < 0]
     return big[0]["name"] if big else ""
 
 

@@ -19,6 +19,8 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fleet_yaml  # noqa: E402
 
 SKIP_DIRS = {".git", "build", "out", "reports", "__pycache__", "node_modules", ".direnv"}
 BINARY_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".pdf", ".zip", ".gz", ".tar", ".wasm"}
@@ -169,8 +171,13 @@ def main(argv: list[str]) -> int:
     template_mode = args.template
     if args.auto_template and not template_mode:
         fy = args.root / "fleet.yaml"
-        if fy.exists() and "base_domain: example.com" in fy.read_text(encoding="utf-8"):
-            template_mode = True
+        if fy.exists():
+            try:
+                site = (fleet_yaml.load(fy) or {}).get("site") or {}
+                if site.get("base_domain") == "example.com":
+                    template_mode = True
+            except Exception:
+                pass
 
     extra = load_extra_patterns(args.extra_deny_file) if args.extra_deny_file else []
     findings = scan(args.root, template_mode=template_mode, extra_pats=extra)

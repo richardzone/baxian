@@ -40,7 +40,9 @@ export default {
     const notFound = () => new Response("Not Found", { status: 404 });
     if (request.method !== "GET" && request.method !== "HEAD") return notFound();
 
-    const [, token, kind] = new URL(request.url).pathname.split("/");
+    const segments = new URL(request.url).pathname.split("/");
+    if (segments.length !== 3) return notFound();
+    const [, token, kind] = segments;
     if (typeof env.TOKEN !== "string" || env.TOKEN.length < MIN_TOKEN) return notFound();
     if (!timingSafeEqual(token || "", env.TOKEN)) return notFound();
     const k = KINDS[kind];

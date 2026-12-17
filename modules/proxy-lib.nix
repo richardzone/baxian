@@ -273,6 +273,15 @@ rec {
       '';
     }
     {
+      assertion = cfg.protocols.hysteria2 ->
+        (cfg.hysteria2HopEnd >= cfg.hysteria2HopStart
+          && cfg.hysteria2Port == cfg.hysteria2HopStart);
+      message = ''
+        Hysteria2 端口配置不合法：需要 hysteria2HopEnd (${toString cfg.hysteria2HopEnd}) >= hysteria2HopStart (${toString cfg.hysteria2HopStart})，
+        且 hysteria2Port (${toString cfg.hysteria2Port}) == hysteria2HopStart (${toString cfg.hysteria2HopStart})。
+      '';
+    }
+    {
       assertion = !(cfg.protocols.tuic && cfg.tuicPort == cfg.hysteria2Port);
       message = "TUIC 与 Hysteria2 都基于 QUIC，不能共用同一 UDP 端口";
     }

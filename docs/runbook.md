@@ -72,7 +72,7 @@ git add fleet.yaml fleet.json && git commit -m "chore: mark node2 live"
 - **开通新用户**：
   1. 在 `modules/users.nix` 加一条用户定义（可指定 `protocols`、`note`、`expires`）。
   2. `./scripts/keygen.sh --user guest-alice` 生成独立随机凭据。
-  3. `sops secrets/secrets.sops.yaml` 将 `users` 段粘进去并保存。
+  3. `SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt sops secrets/secrets.sops.yaml` 将 `users` 段粘进去并保存。
   4. 提交 → 部署到节点（`./scripts/deploy-fleet.sh --all` 或逐台 `deploy.sh`）。
   5. `./scripts/client-config.py guest-alice` 生成配置在 `build/guest-alice/`，用端到端加密渠道发给对方。
 - **临时停用**：在 `modules/users.nix` 给该用户加 `enable = false;` → 重新部署。

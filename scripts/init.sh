@@ -11,9 +11,10 @@
 #   3. 更新 fleet.yaml 的 site.base_domain / site.acme_email / site.default_user 并同步 fleet.json
 #   4. 同步 modules/users.nix 中的主用户名
 #   5. 生成 .sops.yaml（登记 *admin 公钥）
-#   6. 如 secrets/secrets.sops.yaml 不存在，则在内存中生成主用户随机凭据并直接 SOPS 加密落盘
+#   6. 如 secrets/secrets.sops.yaml 不存在，则在内存中生成主用户随机凭据并直接 SOPS 加密落盘；
+#      若已存在但缺少当前 --user 凭据，则在内存中合并新增该用户凭据并原子加密写回
 #
-# 重复运行不会覆盖已有的 age 密钥或已加密的 secrets/secrets.sops.yaml。
+# 重复运行不会覆盖已有的 age 密钥或已有用户的加密凭据。
 
 set -euo pipefail
 
@@ -48,7 +49,7 @@ for c in sops age-keygen jq openssl python3 uuidgen; do
 done
 if [ ${#missing[@]} -gt 0 ]; then
   log "缺少必要工具：${missing[*]}"
-  log "macOS 可运行：brew install sops age jq sing-box ssh-to-age"
+  log "macOS 可运行：brew install sops age jq sing-box"
   exit 1
 fi
 if ! command -v sing-box >/dev/null 2>&1 && ! command -v docker >/dev/null 2>&1; then
@@ -174,35 +175,111 @@ if m and m.group(1) != pub:
 PY
 fi
 
-# ── 7. 生成并加密 secrets/secrets.sops.yaml ───────────────
+# ── 7. 生成或补齐 secrets/secrets.sops.yaml ───────────────
 export SOPS_AGE_KEY_FILE="$age_key"
-if [ ! -s secrets/secrets.sops.yaml ]; then
-  randpw() { openssl rand -base64 32 | tr -dc 'A-Za-z0-9' | head -c 32; }
-  lc_uuid() { uuidgen | tr '[:upper:]' '[:lower:]'; }
-  tmp_sec="secrets/secrets.sops.yaml.tmp.$$"
-  trap 'rm -f "$tmp_sec"' EXIT
-  jq -n \
-    --arg u "$default_user" \
-    --arg vless "$(lc_uuid)" \
-    --arg hy2 "$(randpw)" \
-    --arg tuic_id "$(lc_uuid)" \
-    --arg tuic_pw "$(randpw)" \
-    --arg naive_pw "$(randpw)" \
-    '{users: {($u): {vless_uuid: $vless, hysteria2_password: $hy2, tuic_uuid: $tuic_id, tuic_password: $tuic_pw, naive_password: $naive_pw}}}' \
-    | sops -e --filename-override secrets/secrets.sops.yaml --input-type json --output-type yaml /dev/stdin > "$tmp_sec"
-  grep -q 'ENC\[' "$tmp_sec" || { log "加密校验失败：未检测到 ENC["; exit 1; }
-  mv "$tmp_sec" secrets/secrets.sops.yaml
-  log "已生成并加密 secrets/secrets.sops.yaml（主用户：${default_user}；明文未落盘、未打印）"
-else
-  if ! grep -q 'ENC\[' secrets/secrets.sops.yaml; then
-    log "错误：secrets/secrets.sops.yaml 已存在但未加密！请先加密或删除后重试"
-    exit 1
-  fi
-  log "secrets/secrets.sops.yaml 已存在且已加密，保留未动"
+if [ -s secrets/secrets.sops.yaml ] && ! grep -q 'ENC\[' secrets/secrets.sops.yaml; then
+  log "错误：secrets/secrets.sops.yaml 已存在但未加密！请先加密或删除后重试"
+  exit 1
 fi
+
+sec_status=$(python3 - "$default_user" <<'PY'
+import json
+import os
+import secrets
+import string
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+
+user = sys.argv[1]
+target = Path("secrets/secrets.sops.yaml")
+alphabet = string.ascii_letters + string.digits
+
+
+def new_creds() -> dict:
+    def randpw(n: int = 32) -> str:
+        return "".join(secrets.choice(alphabet) for _ in range(n))
+
+    return {
+        "vless_uuid": str(uuid.uuid4()),
+        "hysteria2_password": randpw(),
+        "tuic_uuid": str(uuid.uuid4()),
+        "tuic_password": randpw(),
+        "naive_password": randpw(),
+    }
+
+
+def encrypt_atomic(data: dict) -> None:
+    tmp = target.parent / f"{target.name}.tmp.{os.getpid()}"
+    try:
+        res = subprocess.run(
+            [
+                "sops", "-e",
+                "--filename-override", str(target),
+                "--input-type", "json",
+                "--output-type", "yaml",
+                "/dev/stdin",
+            ],
+            input=json.dumps(data),
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        if "ENC[" not in res.stdout:
+            raise SystemExit("加密校验失败：未检测到 ENC[")
+        tmp.write_text(res.stdout, encoding="utf-8")
+        os.replace(tmp, target)
+    except subprocess.CalledProcessError as e:
+        raise SystemExit(f"sops 加密失败：{(e.stderr or '').strip()}")
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
+if not target.exists() or target.stat().st_size == 0:
+    encrypt_atomic({"users": {user: new_creds()}})
+    print("created")
+else:
+    try:
+        dec = subprocess.run(
+            ["sops", "-d", "--output-type", "json", str(target)],
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+    except subprocess.CalledProcessError as e:
+        raise SystemExit(f"sops 解密已有 {target} 失败：{(e.stderr or '').strip()}")
+    data = json.loads(dec.stdout)
+    if not isinstance(data, dict):
+        data = {}
+    users = data.get("users")
+    if not isinstance(users, dict):
+        users = {}
+        data["users"] = users
+    if user in users:
+        print("unchanged")
+    else:
+        users[user] = new_creds()
+        encrypt_atomic(data)
+        print("merged")
+PY
+)
+case "$sec_status" in
+  created)
+    log "已生成并加密 secrets/secrets.sops.yaml（主用户：${default_user}；明文未落盘、未打印）" ;;
+  merged)
+    log "已为 secrets/secrets.sops.yaml 合并新增用户 ${default_user} 的加密凭据（明文未落盘、未打印）" ;;
+  unchanged)
+    log "secrets/secrets.sops.yaml 已存在且包含用户 ${default_user} 的加密凭据，保留未动" ;;
+  *)
+    log "处理 secrets/secrets.sops.yaml 出现异常状态：${sec_status}"; exit 1 ;;
+esac
 
 log "初始化完成！"
 log "下一步："
 log "  1. 确认已备份 ${age_key} 到密码管理器"
-log "  2. 接入第一台节点："
+log "  2. （可选，macOS 推荐）如需平时在终端直接运行 sops，可将下面一行加入 ~/.zshrc："
+log "     export SOPS_AGE_KEY_FILE=\"${age_key}\""
+log "  3. 接入第一台节点："
 log "     ./scripts/add-host.sh node1 --ssh ubuntu@<VPS_IP> --key ~/.ssh/id_ed25519 --tag \"SG Node 1\""

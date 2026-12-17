@@ -46,6 +46,9 @@ done
 export SOPS_AGE_KEY_FILE="${SOPS_AGE_KEY_FILE:-$HOME/.config/sops/age/keys.txt}"
 
 umask 077
+workdir=$(mktemp -d)
+trap 'rm -rf "$workdir"' EXIT
+
 admin_json=$(sops -d --output-type json secrets/admin.sops.yaml)
 TOKEN=$(jq -er '.subscription_token | select(type == "string" and length >= 32)' <<<"$admin_json") \
   || { echo "secrets/admin.sops.yaml 的 subscription_token 缺失或短于 32 位，不发布" >&2; exit 1; }
@@ -70,32 +73,49 @@ if command -v sing-box >/dev/null 2>&1; then
   sing-box check -c "$out/sing-box.json" 2>/dev/null || { echo "sing-box 配置校验失败" >&2; exit 1; }
 fi
 if command -v mihomo >/dev/null 2>&1; then
-  t=$(mktemp -d); cp "$out/clash.yaml" "$t/config.yaml"
-  mihomo -t -d "$t" >/dev/null 2>&1 || { rm -rf "$t"; echo "Clash 配置校验失败" >&2; exit 1; }
-  rm -rf "$t"
+  mihomo_dir="$workdir/mihomo"
+  mkdir -p "$mihomo_dir"
+  cp "$out/clash.yaml" "$mihomo_dir/config.yaml"
+  mihomo -t -d "$mihomo_dir" >/dev/null 2>&1 || { echo "Clash 配置校验失败" >&2; exit 1; }
 fi
-uris_b64=$(base64 < "$out/uris.txt" | tr -d '\n')
 
-# ── 上传 Worker ─────────────────────────────────────────
-chunks() {
-  gzip -9nc < "$2" | base64 | tr -d '\n' | fold -w 4000 \
-    | jq -R -s -c --arg n "$1" 'split("\n") | map(select(length > 0))
-        | to_entries | map({ type: "secret_text", name: "\($n)_\(.key)", text: .value })'
+# ── 上传 Worker（所有凭据与分段内容通过 stdin / 0600 临时文件传递，不进命令行 argv）──
+metafile="$workdir/meta.json"
+printf '%s' "$TOKEN" | python3 -c '
+import base64
+import gzip
+import json
+import sys
+from pathlib import Path
+
+sb_path, clash_path, uris_path, meta_path = [Path(p) for p in sys.argv[1:5]]
+token = sys.stdin.read()
+
+def make_chunks(name: str, raw: bytes) -> list[dict]:
+    b64 = base64.b64encode(gzip.compress(raw, compresslevel=9)).decode("ascii")
+    return [
+        {"type": "secret_text", "name": f"{name}_{idx}", "text": b64[i : i + 4000]}
+        for idx, i in enumerate(range(0, len(b64), 4000))
+    ]
+
+uris_b64 = base64.b64encode(uris_path.read_bytes())
+bindings = [{"type": "secret_text", "name": "TOKEN", "text": token}]
+bindings.extend(make_chunks("SUB_SINGBOX", sb_path.read_bytes()))
+bindings.extend(make_chunks("SUB_CLASH", clash_path.read_bytes()))
+bindings.extend(make_chunks("SUB_URIS", uris_b64))
+
+meta = {
+    "main_module": "worker.js",
+    "compatibility_date": "2026-11-01",
+    "bindings": bindings,
 }
-printf '%s' "$uris_b64" > "$out/uris.b64"
-bindings=$(jq -s -c --arg token "$TOKEN" \
-  '[{ type: "secret_text", name: "TOKEN", text: $token }] + add' \
-  <(chunks SUB_SINGBOX "$out/sing-box.json") <(chunks SUB_CLASH "$out/clash.yaml") <(chunks SUB_URIS "$out/uris.b64"))
-rm -f "$out/uris.b64"
-meta=$(jq -n --argjson b "$bindings" \
-  '{ main_module: "worker.js", compatibility_date: "2026-11-01", bindings: $b }')
-unset bindings
-echo "订阅分段：$(jq -r '[.bindings[].name] | join(" ")' <<<"$meta")"
-metafile=$(mktemp); t=""
-trap 'rm -f "$metafile" ${t:+"$t"}' EXIT
-printf '%s' "$meta" > "$metafile"; unset meta
+Path(meta_path).write_text(json.dumps(meta, separators=(",", ":")), encoding="utf-8")
+' "$out/sing-box.json" "$out/clash.yaml" "$out/uris.txt" "$metafile"
+echo "订阅分段：$(jq -r '[.bindings[].name] | join(" ")' "$metafile")"
 
-api() { curl -sS -H "Authorization: Bearer ${CF}" "$@"; }
+api() {
+  printf 'header = "Authorization: Bearer %s"\n' "$CF" | curl -sS -K - "$@"
+}
 
 res=$(api -X PUT "https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/workers/scripts/${SCRIPT}" \
   -F "metadata=@${metafile};type=application/json" \
@@ -107,19 +127,29 @@ res=$(api -X PUT "https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/worke
   -H "Content-Type: application/json" \
   --data "{\"hostname\":\"${HOSTNAME}\",\"service\":\"${SCRIPT}\",\"zone_id\":\"${ZONE}\",\"environment\":\"production\"}")
 jq -e .success >/dev/null <<<"$res" || { echo "绑定域名失败：$(jq -c .errors <<<"$res")" >&2; exit 1; }
+unset CF
 echo "已绑定 https://${HOSTNAME}"
 
-# ── 自检 ───────────────────────────────────────────────
+# ── 自检（TOKEN 经 curl -K - 传递，不进命令行 argv；严格断言 200 / 404）─────────
 sleep 5
 for kind in singbox clash uris; do
-  code=$(curl -s -o /dev/null -m 20 -w '%{http_code}' "https://${HOSTNAME}/${TOKEN}/${kind}" || true)
+  code=""
+  for _ in 1 2 3 4 5 6; do
+    code=$(printf 'url = "https://%s/%s/%s"\n' "$HOSTNAME" "$TOKEN" "$kind" \
+      | curl -s -o /dev/null -m 20 -w '%{http_code}' -K - || true)
+    [ -n "$code" ] && [ "$code" != "000" ] && break
+    sleep 10
+  done
   echo "  ${kind}: HTTP ${code}"
+  [ "$code" = "200" ] || { echo "线上自检失败：${kind} 返回 HTTP ${code:-空}（应为 200）" >&2; exit 1; }
 done
 code=$(curl -s -o /dev/null -m 20 -w '%{http_code}' "https://${HOSTNAME}/wrong-token/clash" || true)
 echo "  错误 token: HTTP ${code}（应为 404）"
+[ "$code" = "404" ] || { echo "线上自检失败：错误 token 返回 HTTP ${code:-空}（必须为 404）" >&2; exit 1; }
 
-t=$(mktemp)
-curl -sf -m 20 "https://${HOSTNAME}/${TOKEN}/singbox" -o "$t" || { echo "拉取线上 singbox 订阅失败" >&2; exit 1; }
+t="$workdir/live-singbox.json"
+printf 'url = "https://%s/%s/singbox"\n' "$HOSTNAME" "$TOKEN" \
+  | curl -sf -m 20 -K - -o "$t" || { echo "拉取线上 singbox 订阅失败" >&2; exit 1; }
 if command -v sing-box >/dev/null 2>&1; then
   sing-box check -c "$t" 2>/dev/null || { echo "线上 singbox 订阅校验失败" >&2; exit 1; }
 fi

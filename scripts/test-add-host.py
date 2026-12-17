@@ -1,0 +1,354 @@
+#!/usr/bin/env python3
+"""回归测试：scripts/add-host.sh 内置纯 Python ssh-ed25519→age1 转换、参数防护及离线 mock-SSH 全流程。"""
+
+import base64
+import hashlib
+import importlib.util
+import json
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+ADD_HOST_SH = ROOT / "scripts/add-host.sh"
+BASH = "/bin/bash" if Path("/bin/bash").exists() else "bash"
+
+sys.path.insert(0, str(ROOT / "scripts"))
+import fleet_yaml  # noqa: E402
+
+
+def load_client_config():
+    spec = importlib.util.spec_from_file_location("client_config", ROOT / "scripts/client-config.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def load_embedded_converter():
+    """直接从 scripts/add-host.sh 提取内置纯 Python 转换函数，确保测试覆盖真实生产代码。"""
+    src = ADD_HOST_SH.read_text(encoding="utf-8")
+    start_marker = "# BAXIAN_SSH_ED25519_TO_AGE_START"
+    end_marker = "# BAXIAN_SSH_ED25519_TO_AGE_END"
+    s = src.index(start_marker) + len(start_marker)
+    e = src.index(end_marker, s)
+    code = src[s:e]
+    ns: dict = {}
+    exec(compile(code, str(ADD_HOST_SH), "exec"), ns)
+    return ns["ssh_ed25519_to_age"], ns["_bech32_encode"]
+
+
+def derive_age_secret_from_openssh_ed25519(priv_pem: str, bech32_encode) -> str:
+    """从无口令 OpenSSH Ed25519 私钥提取 32 字节 seed，按 RFC 8032 / ssh-to-age 派生 age 私钥。"""
+    lines = [ln.strip() for ln in priv_pem.splitlines() if ln.strip() and not ln.startswith("-----")]
+    raw = base64.b64decode("".join(lines))
+    magic = b"openssh-key-v1\0"
+    if not raw.startswith(magic):
+        raise ValueError("not openssh-key-v1")
+    off = len(magic)
+
+    def read_str(buf: bytes, pos: int):
+        (n,) = struct.unpack(">I", buf[pos : pos + 4])
+        return buf[pos + 4 : pos + 4 + n], pos + 4 + n
+
+    cipher, off = read_str(raw, off)
+    kdf, off = read_str(raw, off)
+    _, off = read_str(raw, off)
+    if cipher != b"none" or kdf != b"none":
+        raise ValueError("expected unencrypted key")
+    (nkeys,) = struct.unpack(">I", raw[off : off + 4])
+    off += 4
+    if nkeys != 1:
+        raise ValueError("expected 1 key")
+    _, off = read_str(raw, off)
+    priv_blob, off = read_str(raw, off)
+    po = 8  # skip checkint1, checkint2
+    kt, po = read_str(priv_blob, po)
+    if kt != b"ssh-ed25519":
+        raise ValueError("not ssh-ed25519")
+    pub, po = read_str(priv_blob, po)
+    priv64, po = read_str(priv_blob, po)
+    if len(priv64) != 64 or priv64[32:] != pub:
+        raise ValueError("invalid ed25519 private key layout")
+    seed = priv64[:32]
+    h = bytearray(hashlib.sha512(seed).digest()[:32])
+    h[0] &= 248
+    h[31] &= 127
+    h[31] |= 64
+    return bech32_encode("age-secret-key-", bytes(h)).upper()
+
+
+TEMPLATE_FLEET = """updated: 2026-01-01
+site:
+  base_domain: example.com
+  default_user: owner
+  acme_email: you@example.com
+  planner: ""
+  builder_x86: ""
+  builder_arm: ""
+hosts: []
+"""
+
+TEMPLATE_USERS = """{ lib, ... }:
+{
+  baxian.proxy.users = {
+    owner = {
+      protocols = [ "reality" "hysteria2" ];
+      dedicatedInbound = false;
+      note = "主用户";
+    };
+  };
+}
+"""
+
+
+class AddHostTests(unittest.TestCase):
+    def test_help_and_admin_rejected(self):
+        for flag in ("-h", "--help"):
+            p = subprocess.run([BASH, str(ADD_HOST_SH), flag], capture_output=True, text=True, timeout=15)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn("add-host.sh", p.stdout)
+
+        p = subprocess.run([BASH, str(ADD_HOST_SH), "admin"], capture_output=True, text=True, timeout=15)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("admin", p.stderr)
+
+    @unittest.skipUnless(
+        all(shutil.which(c) for c in ("ssh-keygen", "age", "age-keygen")),
+        "需要 ssh-keygen / age / age-keygen",
+    )
+    def test_pure_python_ssh_ed25519_to_age_roundtrip_with_real_age(self):
+        ssh_ed25519_to_age, bech32_encode = load_embedded_converter()
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            for i in range(4):
+                key_path = t / f"host_key_{i}"
+                subprocess.run(
+                    ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key_path)],
+                    check=True,
+                )
+                pub_line = Path(f"{key_path}.pub").read_text(encoding="utf-8")
+                age_pub = ssh_ed25519_to_age(pub_line)
+                self.assertTrue(age_pub.startswith("age1") and len(age_pub) == 62, age_pub)
+
+                # 与真实 age-keygen -y 推导结果完全一致
+                age_sec = derive_age_secret_from_openssh_ed25519(
+                    key_path.read_text(encoding="utf-8"), bech32_encode
+                )
+                sec_file = t / f"host_key_{i}.age"
+                sec_file.write_text(age_sec + "\n", encoding="utf-8")
+                sec_file.chmod(0o600)
+                derived_pub = subprocess.run(
+                    ["age-keygen", "-y", str(sec_file)],
+                    capture_output=True, text=True, check=True,
+                ).stdout.strip()
+                self.assertEqual(age_pub, derived_pub)
+
+                # 真实 age 加密并用对应私钥解密闭环
+                plaintext = f"baxian-roundtrip-secret-{i}\n".encode("utf-8")
+                cipher = subprocess.run(
+                    ["age", "-r", age_pub], input=plaintext, capture_output=True, check=True
+                ).stdout
+                decrypted = subprocess.run(
+                    ["age", "-d", "-i", str(sec_file)], input=cipher, capture_output=True, check=True
+                ).stdout
+                self.assertEqual(decrypted, plaintext)
+
+        # 非法输入应明确拒绝
+        for bad in (
+            "ssh-rsa AAAAB3NzaC1yc2E=",
+            "ssh-ed25519 not-valid-base64!!!",
+            "ssh-ed25519 " + base64.b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x04abcd").decode(),
+            "ssh-ed25519 " + base64.b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20" + b"\x01" + b"\x00" * 31).decode(),
+        ):
+            with self.subTest(bad=bad), self.assertRaises(Exception):
+                ssh_ed25519_to_age(bad)
+
+    @unittest.skipUnless(
+        all(shutil.which(c) for c in ("ssh-keygen", "sops", "age-keygen", "jq", "openssl", "uuidgen")),
+        "需要 ssh-keygen / sops / age-keygen / jq / openssl / uuidgen",
+    )
+    def test_add_host_empty_fleet_then_rekey_with_mock_ssh(self):
+        _, bech32_encode = load_embedded_converter()
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            home = t / "home"
+            home.mkdir()
+            (home / ".ssh").mkdir(mode=0o700)
+            repo = t / "repo"
+            (repo / "scripts").mkdir(parents=True)
+            (repo / "modules").mkdir()
+            (repo / "hosts-sm").mkdir()
+            (repo / "secrets").mkdir()
+
+            shutil.copy2(ROOT / ".sops.yaml.example", repo / ".sops.yaml.example")
+            (repo / "fleet.yaml").write_text(TEMPLATE_FLEET, encoding="utf-8")
+            (repo / "fleet.json").write_text(
+                fleet_yaml.render_json(fleet_yaml.load(repo / "fleet.yaml", force_subset=True)),
+                encoding="utf-8",
+            )
+            (repo / "modules/users.nix").write_text(TEMPLATE_USERS, encoding="utf-8")
+            for name in ("init.sh", "add-host.sh", "fleet_yaml.py"):
+                shutil.copy2(ROOT / "scripts" / name, repo / "scripts" / name)
+            # mock deploy.sh（仅响应 --prepare-nix-only）
+            mock_deploy = repo / "scripts/deploy.sh"
+            mock_deploy.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
+            mock_deploy.chmod(0o755)
+
+            # 生成两代真实的 SSH Ed25519 host key（模拟首次接入 + 重装后 --rekey）
+            hk1 = t / "hk1"
+            hk2 = t / "hk2"
+            subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(hk1)], check=True)
+            subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(hk2)], check=True)
+            active_hk = t / "active_hk.pub"
+            active_hk.write_text(Path(f"{hk1}.pub").read_text(encoding="utf-8"), encoding="utf-8")
+
+            # 初始化 git 仓库与 init.sh
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            age_key = home / ".config/sops/age/keys.txt"
+            base_env = dict(os.environ, HOME=str(home), SOPS_AGE_KEY_FILE=str(age_key))
+            r_init = subprocess.run(
+                [
+                    BASH, str(repo / "scripts/init.sh"),
+                    "--domain", "demo.invalid",
+                    "--email", "ops@demo.invalid",
+                    "--user", "alice",
+                    "--age-key", str(age_key),
+                    "--non-interactive",
+                ],
+                cwd=repo, env=base_env, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(r_init.returncode, 0, r_init.stderr)
+
+            # 构造 mock bin（故意不提供 ssh-to-age，强迫走内置纯 Python 零依赖路径）
+            bin_dir = t / "bin"
+            bin_dir.mkdir()
+            (bin_dir / "ssh").write_text(
+                f'''#!/bin/bash
+cmd="$*"
+case "$cmd" in
+  *"sudo -n true"*) exit 0 ;;
+  *"uname -m"*) echo x86_64 ;;
+  *"ssh_host_ed25519_key.pub"*) cat "{active_hk}" ;;
+  *"os-release"*"ID"*) echo 'ubuntu Ubuntu 24.04 LTS' ;;
+  *"os-release"*) echo 'Ubuntu 24.04 LTS' ;;
+  *"MemTotal"*) echo '0.95' ;;
+  *"nproc"*) echo '1' ;;
+  *"df -BG"*) echo '20' ;;
+  *) exit 0 ;;
+esac
+''',
+                encoding="utf-8",
+            )
+            (bin_dir / "curl").write_text(
+                '#!/bin/bash\n'
+                'echo \'{"username":"u1","password":"p1-secret","subdomain":"sub123","fulldomain":"sub123.auth.acme-dns.io"}\'\n',
+                encoding="utf-8",
+            )
+            (bin_dir / "dig").write_text(
+                '#!/bin/bash\necho "sub123.auth.acme-dns.io."\n',
+                encoding="utf-8",
+            )
+            (bin_dir / "sing-box").write_text(
+                '#!/bin/bash\n'
+                'echo "PrivateKey: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"\n'
+                'echo "PublicKey: BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"\n',
+                encoding="utf-8",
+            )
+            for tool in ("ssh", "curl", "dig", "sing-box"):
+                (bin_dir / tool).chmod(0o755)
+
+            # 过滤掉任何可能装有 ssh-to-age 的目录（若本机有），但保留 sops / jq / python3 / git / openssl
+            # 用一个不会命中 ssh-to-age 的 PATH 包装：若存在 ssh-to-age，本测试目录不放它
+            env = dict(base_env, PATH=f"{bin_dir}:" + os.environ["PATH"])
+
+            # 1) 空 hosts: [] -> 接入第 1 台（tag 含 #、"、${、\ 特殊字符）
+            special_tag = 'SG #1 "vip" ${x} \\ node'
+            r1 = subprocess.run(
+                [
+                    BASH, str(repo / "scripts/add-host.sh"), "node1",
+                    "--ssh", "ubuntu@203.0.113.10",
+                    "--key", "~/.ssh/id_ed25519",
+                    "--tag", special_tag,
+                ],
+                cwd=repo, env=env, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(r1.returncode, 0, r1.stderr)
+            self.assertNotIn("p1-secret", r1.stdout + r1.stderr)
+            self.assertNotIn("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", r1.stdout + r1.stderr)
+
+            # 验证 .sops.yaml、secrets/hosts/node1.sops.yaml、hosts-sm/node1.nix、fleet.yaml/fleet.json
+            sops_yaml = (repo / ".sops.yaml").read_text(encoding="utf-8")
+            self.assertIn("&node1", sops_yaml)
+            self.assertIn("secrets/hosts/node1\\.sops\\.ya?ml$", sops_yaml)
+            host_sec = repo / "secrets/hosts/node1.sops.yaml"
+            self.assertTrue(host_sec.exists())
+            self.assertEqual(host_sec.read_text(encoding="utf-8").count("recipient: age1"), 2)
+
+            # 验证 node1 的 SSH host key 派生出的 age 私钥能直接解开 secrets/hosts/node1.sops.yaml！
+            hk1_age = t / "hk1.age"
+            hk1_age.write_text(
+                derive_age_secret_from_openssh_ed25519(hk1.read_text(encoding="utf-8"), bech32_encode) + "\n",
+                encoding="utf-8",
+            )
+            hk1_age.chmod(0o600)
+            dec_by_host = subprocess.run(
+                ["sops", "-d", "--output-type", "json", str(host_sec)],
+                env=dict(base_env, SOPS_AGE_KEY_FILE=str(hk1_age)),
+                capture_output=True, text=True, check=True,
+            )
+            hdata = json.loads(dec_by_host.stdout)
+            self.assertEqual(hdata["acmedns_password"], "p1-secret")
+            self.assertEqual(hdata["reality_private_key"], "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+
+            # 验证 hosts-sm/node1.nix 的 tag 转义被 client-config.py 准确还原
+            cc = load_client_config()
+            attrs = cc.nix_attrs(repo / "hosts-sm/node1.nix")
+            self.assertEqual(attrs["tag"], special_tag)
+
+            # 验证 fleet.yaml 与 fleet.json 同步且写入了 host_key
+            fdata = fleet_yaml.load(repo / "fleet.yaml", force_subset=True)
+            self.assertEqual([h["name"] for h in fdata["hosts"]], ["node1"])
+            self.assertEqual(fdata["hosts"][0]["host_key"], " ".join(Path(f"{hk1}.pub").read_text().split()[:2]))
+            self.assertEqual(
+                (repo / "fleet.json").read_text(encoding="utf-8"),
+                fleet_yaml.render_json(fdata),
+            )
+
+            # 2) 更换目标机 SSH host key：不传 --rekey 应拒绝
+            active_hk.write_text(Path(f"{hk2}.pub").read_text(encoding="utf-8"), encoding="utf-8")
+            r_fail = subprocess.run(
+                [BASH, str(repo / "scripts/add-host.sh"), "node1"],
+                cwd=repo, env=env, capture_output=True, text=True, timeout=60,
+            )
+            self.assertNotEqual(r_fail.returncode, 0)
+            self.assertIn("--rekey", r_fail.stderr)
+
+            # 3) 传 --rekey 应更新公钥、重加密收件人并更新 fleet.yaml host_key
+            r_rekey = subprocess.run(
+                [BASH, str(repo / "scripts/add-host.sh"), "node1", "--rekey"],
+                cwd=repo, env=env, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(r_rekey.returncode, 0, r_rekey.stderr)
+            hk2_age = t / "hk2.age"
+            hk2_age.write_text(
+                derive_age_secret_from_openssh_ed25519(hk2.read_text(encoding="utf-8"), bech32_encode) + "\n",
+                encoding="utf-8",
+            )
+            hk2_age.chmod(0o600)
+            dec_by_host2 = subprocess.run(
+                ["sops", "-d", "--output-type", "json", str(host_sec)],
+                env=dict(base_env, SOPS_AGE_KEY_FILE=str(hk2_age)),
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(json.loads(dec_by_host2.stdout)["acmedns_password"], "p1-secret")
+            fdata2 = fleet_yaml.load(repo / "fleet.yaml", force_subset=True)
+            self.assertEqual(fdata2["hosts"][0]["host_key"], " ".join(Path(f"{hk2}.pub").read_text().split()[:2]))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -16,6 +16,9 @@
 set -euo pipefail
 
 usage="用法: smoke-test.sh <host> [--hy2-via <host>] [--reality-via <host>] [--no-hy2] [--user <name>]"
+case "${1:-}" in
+  -h|--help) echo "$usage"; exit 0 ;;
+esac
 host="${1:?$usage}"; shift
 via="" reality_via="" no_hy2=0 user=""
 while [ $# -gt 0 ]; do
@@ -42,9 +45,22 @@ trap cleanup EXIT
 port="${SMOKE_PORT:-17893}"
 fail=0
 
+command -v dig >/dev/null 2>&1 || { echo "缺少 dig 命令，无法查询 ${host} 的 A 记录" >&2; exit 1; }
 domain=$(python3 scripts/fleet_yaml.py --get "$host" domain) || { echo "fleet.yaml 里没有 ${host} 的 domain" >&2; exit 1; }
-want_ip=$(dig +short "$domain" A | grep -E '^[0-9.]+$' | tail -1 || true)
+resolve_a() {
+  local ip=""
+  ip=$(dig +short +time=3 +tries=1 "$1" A @1.1.1.1 2>/dev/null | grep -E '^[0-9.]+$' | tail -1 || true)
+  [ -n "$ip" ] || ip=$(dig +short +time=3 +tries=1 "$1" A @8.8.8.8 2>/dev/null | grep -E '^[0-9.]+$' | tail -1 || true)
+  [ -n "$ip" ] || ip=$(dig +short +time=3 +tries=1 "$1" A 2>/dev/null | grep -E '^[0-9.]+$' | tail -1 || true)
+  printf '%s' "$ip"
+}
+want_ip=$(resolve_a "$domain")
 [ -n "$want_ip" ] || { echo "解析不到 ${domain} 的 A 记录：请先在 DNS 控制台配置灰云（DNS Only）A 记录" >&2; exit 1; }
+case "$want_ip" in
+  198.18.*|198.19.*)
+    echo "错误：${domain} 解析到 Fake-IP（${want_ip}，198.18.0.0/15），疑似被本机代理软件劫持 DNS；请先关闭 Fake-IP / 代理或确保 1.1.1.1 可直连后重试" >&2
+    exit 1 ;;
+esac
 echo "节点 ${host}（${domain} → ${want_ip}）"
 
 BAXIAN_INCLUDE_PENDING=1 python3 scripts/client-config.py "$user" --format singbox --out-dir "$tmp/client" >/dev/null \

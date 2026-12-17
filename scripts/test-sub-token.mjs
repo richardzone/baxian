@@ -23,7 +23,9 @@ assert.equal(await status('//singbox', { TOKEN: '' }), 404, 'TOKEN empty');
 assert.equal(await status('/null/singbox', { TOKEN: 'null' }), 404, 'TOKEN published as "null"');
 assert.equal(await status('/abc/singbox', { TOKEN: 'abc' }), 404, 'TOKEN too short');
 assert.equal(await status(`/${good}/nosuch`, { TOKEN: good }), 404, 'unknown kind');
-console.log('ok sub-worker rejects empty / short / "null" TOKEN');
+assert.equal(await status(`/${good}/singbox/extra`, { TOKEN: good }), 404, 'extra path segments rejected');
+assert.equal(await status(`/${good}/singbox/`, { TOKEN: good }), 404, 'trailing slash rejected');
+console.log('ok sub-worker rejects empty / short / "null" TOKEN and extra segments');
 
 const publish = fs.readFileSync(process.env.PUBLISH_SH || new URL('scripts/publish-subscriptions.sh', repo), 'utf8');
 const m = publish.match(/^TOKEN=\$\(jq (-\w+) '?([^'<]+?)'? <<<"\$admin_json"\)/m);

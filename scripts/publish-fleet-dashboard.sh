@@ -14,6 +14,13 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO"
 
+case "${1:-}" in
+  -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
+esac
+
+command -v node >/dev/null 2>&1 \
+  || { echo "缺少 node 命令（发布前需运行 scripts/test-fleet-sshsig.mjs 验签自测）；macOS 可运行：brew install node" >&2; exit 1; }
+
 site_val() { python3 scripts/fleet_yaml.py --site "$1" 2>/dev/null || true; }
 ACCOUNT=$(site_val cloudflare_account_id)
 ZONE=$(site_val cloudflare_zone_id)
@@ -22,6 +29,7 @@ INGEST=$(site_val fleet_ingest_domain)
 SCRIPT=$(site_val fleet_worker_name); SCRIPT="${SCRIPT:-baxian-fleet}"
 D1_ID=$(site_val fleet_d1_id)
 ACCESS_TEAM=$(site_val access_team)
+while [[ "$ACCESS_TEAM" == */ ]]; do ACCESS_TEAM="${ACCESS_TEAM%/}"; done
 ACCESS_AUD=$(site_val access_aud)
 ALERT_FROM=$(site_val alert_from)
 ALERT_TO=$(site_val alert_to)
@@ -81,7 +89,7 @@ python3 scripts/fleet-dashboard.py --out "$site"
 node scripts/test-fleet-sshsig.mjs >/dev/null || { echo "验签自测没过，不发布" >&2; exit 1; }
 
 CF=$(sops -d --extract '["cloudflare_publish_token"]' secrets/admin.sops.yaml)
-api() { curl -sS -H "Authorization: Bearer ${CF}" "$@"; }
+api() { printf 'header = "Authorization: Bearer %s"\n' "$CF" | curl -sS -K - "$@"; }
 ok() { jq -e .success >/dev/null <<<"$1"; }
 
 # ── 先确认 Access 在挡着页面域名 ─────────────────────────
@@ -151,9 +159,14 @@ unset CF
 echo "已绑定 https://${HOSTNAME} 和 https://${INGEST}"
 
 sleep 5
-loc=$(probe "$HOSTNAME")
+loc=""
+for _ in 1 2 3 4 5 6; do
+  loc=$(probe "$HOSTNAME")
+  [ -n "$loc" ] && [ "${loc%% *}" != "000" ] && break
+  sleep 10
+done
 echo "  页面未登录访问：${loc%%\?*}"
-case "$loc" in "302 ${ACCESS_TEAM}/cdn-cgi/access/login"*) ;; *) echo "⚠️  Access 没有挡住 ${HOSTNAME}，立即检查！" >&2; exit 1 ;; esac
+case "$loc" in "302 ${ACCESS_TEAM}/cdn-cgi/access/login"*) ;; *) echo "⚠️  Access 没有挡住 ${HOSTNAME}（返回 ${loc:-空}），立即检查！" >&2; exit 1 ;; esac
 for _ in 1 2 3 4 5 6; do
   code=$(probe "$INGEST" /)
   [ "${code%% *}" != "000" ] && break; sleep 10

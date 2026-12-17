@@ -46,7 +46,7 @@ async function verifyAccessJwt(token, team, aud) {
   if (parts.length !== 3) return null;
   const header = b64urlJson(parts[0]);
   const claims = b64urlJson(parts[1]);
-  if (header.alg !== "RS256") return null;
+  if (header.alg !== "RS256" || typeof header.kid !== "string" || header.kid.length === 0) return null;
   let jwk = (await getKeys(team)).find((k) => k.kid === header.kid);
   if (!jwk) jwk = (await getKeys(team, true)).find((k) => k.kid === header.kid);
   if (!jwk) return null;

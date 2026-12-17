@@ -13,7 +13,7 @@ BASH = "/bin/bash" if Path("/bin/bash").exists() else "bash"
 IP = "203.0.113.7"
 
 
-def run(host="testnode", args=(), outbounds=("vless", "hysteria2"), remote_sb=True, cc_fail=False, store=()):
+def run(host="testnode", args=(), outbounds=("vless", "hysteria2"), remote_sb=True, cc_fail=False, store=(), dig_body=None):
     with tempfile.TemporaryDirectory() as tmp:
         t = Path(tmp)
         (t / "scripts").mkdir()
@@ -34,8 +34,9 @@ out = Path(a[a.index("--out-dir") + 1]) if "--out-dir" in a else Path({str(t)!r}
 out.mkdir(parents=True, exist_ok=True)
 (out / "sing-box.json").write_text(json.dumps(json.loads({json.dumps(cfg)!r})))
 ''')
+        dig_script = dig_body if dig_body is not None else f'echo "$*" >> "{t}/dig.calls"\necho {IP}'
         stubs = {
-            "dig": f"echo {IP}",
+            "dig": dig_script.replace("__DIG_LOG__", f"{t}/dig.calls"),
             "sing-box": "sleep 30",
             "curl": f"echo -n {IP}",
             "timeout": 'shift; exec "$@"',
@@ -64,6 +65,7 @@ out.mkdir(parents=True, exist_ok=True)
         leftovers = [p.name for p in (t / "remote").iterdir()]
         build = (t / "build").exists()
         chosen = (t / "chosen").read_text().strip() if (t / "chosen").exists() else None
+        run.last_dig = (t / "dig.calls").read_text().splitlines() if (t / "dig.calls").exists() else []
         if store or remote_sb:
             run.last_chosen = chosen
         if store:
@@ -118,6 +120,30 @@ class Smoke(unittest.TestCase):
         rc, out, _, _ = run(args=("--no-hy2",), outbounds=("vless",))
         self.assertEqual(rc, 0, out)
         self.assertEqual(out.count("✅"), 1, out)
+        self.assertTrue(run.last_dig and "@1.1.1.1" in run.last_dig[0], run.last_dig)
+
+    def test_dig_fallback_to_8888_and_fake_ip_rejected(self):
+        # 1.1.1.1 失败时回退 8.8.8.8
+        rc, out, _, _ = run(
+            args=("--no-hy2",),
+            outbounds=("vless",),
+            dig_body=f'echo "$*" >> "__DIG_LOG__"\ncase "$*" in *@8.8.8.8*) echo {IP} ;; esac',
+        )
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(run.last_dig), 2)
+        self.assertIn("@1.1.1.1", run.last_dig[0])
+        self.assertIn("@8.8.8.8", run.last_dig[1])
+
+        # 解析到 198.18.0.0/15 Fake-IP 时报错拦下
+        rc2, out2, _, _ = run(args=("--no-hy2",), outbounds=("vless",), dig_body='echo 198.18.0.5')
+        self.assertNotEqual(rc2, 0, out2)
+        self.assertIn("Fake-IP", out2)
+
+    def test_help_flag_as_first_arg(self):
+        for flag in ("-h", "--help"):
+            p = subprocess.run([BASH, str(SMOKE), flag], capture_output=True, text=True, timeout=15)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn("smoke-test.sh", p.stdout)
 
 
 if __name__ == "__main__":

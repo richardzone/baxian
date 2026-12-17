@@ -23,7 +23,7 @@
    cp secrets/admin.example.yaml secrets/admin.sops.yaml
    # 用 `openssl rand -hex 24` 生成至少 32 位随机字符串填入 subscription_token
    # 填入上面的 cloudflare_publish_token
-   sops -e -i secrets/admin.sops.yaml
+   SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt sops -e -i secrets/admin.sops.yaml
    head secrets/admin.sops.yaml   # 确认看到 ENC[...] 再 git add
    ```
 5. 在 `fleet.yaml` 的 `site:` 段填入 `cloudflare_account_id` 和 `cloudflare_zone_id`，运行 `python3 scripts/fleet_yaml.py --write-json`。
@@ -63,6 +63,8 @@
 各节点每 5 分钟通过本机 SSH host key 签名上报系统负载、内存、磁盘、vnstat 流量、证书到期、服务状态与出站防 SSRF 表状态到 D1，并在 Cloudflare Access 保护的网页上展示。
 
 ### 一次性控制台准备（人工操作）
+
+> **本机依赖**：发布仪表盘脚本 `publish-fleet-dashboard.sh` 会在上传前运行 Node 验签自测（`scripts/test-fleet-sshsig.mjs`），需本机安装 `node`（macOS：`brew install node`）。
 
 1. **建 D1 数据库**：Cloudflare 控制台 → Storage & Databases → D1 → Create database（如 `baxian-fleet`），记下 **Database ID (UUID)**。表结构会在 Worker 首次运行时自动建好。
 2. **建 Cloudflare Access 应用**（Zero Trust → Access → Applications → Add an application → Self-hosted）：

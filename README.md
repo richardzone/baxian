@@ -27,8 +27,9 @@
 2. **一个可控 DNS 的域名**（任意注册商或 Cloudflare 均可；单节点起步只需加 1 条 A 记录和 1 条 CNAME 记录）。
 3. **本机基础工具**（macOS 一行装齐）：
    ```bash
-   brew install sops age jq sing-box ssh-to-age
+   brew install sops age jq sing-box
    ```
+   > 节点 SSH host key 转 age 公钥已内置纯 Python 实现，macOS 无需额外安装 `ssh-to-age`。
 
 > Cloudflare 订阅 Worker 和 Fleet 监控仪表盘都是**纯可选扩展**。单节点起步**不需要**配置 Cloudflare API Token、Workers、Access 或 D1 —— 节点部署好后，直接在本地生成 `sing-box.json` / `clash.yaml` / `links.txt` 就能用。
 
@@ -59,7 +60,7 @@
 - **默认秒级部署**：
   - 新节点默认 `stats.enable = false`，直接从 `cache.nixos.org` 拉取预编译 `sing-box`，省去低配机器上 15–30 分钟的 Go 源码编译。
 - **安全部署与防误回收**：
-  - `deploy.sh` 部署前自动检查 `fleet.json` 同步、关键文件已 `git add`、密文校验、小内存保护（`< 1 GB` 拒绝本机构建）。
+  - `deploy.sh` 部署前自动检查 `fleet.json` 同步、关键文件已 `git add`、密文校验、小内存保护（`< 0.85 GB` 拒绝本机构建，拦 512 MB / 682 MB 微型实例且不误伤标称 1 GB 实测 ~0.95 GB 的常规 VPS）。
   - 激活前自动登记 `system-manager` profile 与 GC root，避免每周 Nix GC 回收在跑闭包；仅当渲染配置真实变化时才重启 `sing-box`。
 
 ---
@@ -70,6 +71,10 @@
 # 1. 初始化站点配置、生成 admin age 密钥与 .sops.yaml、加密生成主用户凭据
 ./scripts/init.sh --domain yourdomain.com --email you@yourdomain.com --user alice
 # ⚠️ 立即把 ~/.config/sops/age/keys.txt 备份到密码管理器！
+# 提示：仓库内脚本都会自动使用 ~/.config/sops/age/keys.txt；
+# 如需在 macOS 终端手工运行 sops，请加前缀：
+#   SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt sops secrets/secrets.sops.yaml
+# （或把 export SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt 写入 ~/.zshrc）
 
 # 2. 接入第一台 VPS（自动装 Nix、推导 age 公钥、注册 acme-dns、生成主机配置与加密密钥）
 ./scripts/add-host.sh node1 --ssh ubuntu@203.0.113.10 --key ~/.ssh/id_ed25519 --tag "SG Node 1"

@@ -25,10 +25,10 @@ description: 面向零 Nix / system-manager / sops 经验同事的交互式向�
 
 1. 运行只读检查：
    - 确认当前目录是用户的**私有** git 仓库（若还没 `git remote` 或仍是模板示例，提醒用户务必推到**私有仓库**，不要公开）。
-   - 检查本机工具是否齐备：`sops`、`age-keygen`、`jq`、`openssl`、`python3`、`sing-box`、`ssh-to-age`、`dig`、`rsync`。
+   - 检查本机工具是否齐备：`sops`、`age-keygen`、`jq`、`openssl`、`python3`、`sing-box`、`dig`、`rsync`。
    - 检查 `fleet.yaml` 中 `site.base_domain` 是否还是 `example.com`，以及 `.sops.yaml`、`secrets/secrets.sops.yaml`、`hosts-sm/*.nix` 的现状。
-2. 若缺本机工具：给出精准的安装命令（macOS：`brew install sops age jq sing-box ssh-to-age`），等用户装完再继续。
-   - 提示：如果用户暂时没装 `ssh-to-age`，≥ 1 GB 内存的 VPS 仍可由远端自动推导，但强烈建议装上（尤其是用 682 MB 微型实例时必备）。
+2. 若缺本机工具：给出精准的安装命令（macOS：`brew install sops age jq sing-box`），等用户装完再继续。
+   - 说明：`add-host.sh` 已内置纯 Python 的 `ssh-ed25519 → age1...` 零依赖推导，macOS 无需安装 `ssh-to-age`。
 
 ---
 
@@ -112,7 +112,7 @@ description: 面向零 Nix / system-manager / sops 经验同事的交互式向�
    确认全部通过后提交到本地 git（`git commit`）。
 2. **【人工门禁 4：确认部署到 VPS】**
    - 告知用户即将执行构建与激活：
-     - 目标节点：`<host>`（首次构建会安装预编译 `sing-box` 并创建 `baxian-firewall` / `baxian-sysctl` / `sing-box` 服务；如 VPS 内存 `< 1 GB` 会提示加 `--builder` 或首次未上线时用 `ALLOW_SMALL_BUILD=1`）。
+     - 目标节点：`<host>`（首次构建会安装预编译 `sing-box` 并创建 `baxian-firewall` / `baxian-sysctl` / `sing-box` 服务；如 VPS 实测内存 `< 0.85 GB` 会提示加 `--builder` 或首次未上线时用 `ALLOW_SMALL_BUILD=1`）。
      - 拿到确认后先只构建、再激活：
        ```bash
        ./scripts/deploy.sh '<host>' --build

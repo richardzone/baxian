@@ -17,14 +17,51 @@ import fleet_yaml  # noqa: E402
 BASH = "/bin/bash" if Path("/bin/bash").exists() else "bash"
 
 
+TEMPLATE_FLEET_FIXTURE = """updated: 2026-01-01
+site:
+  base_domain: example.com
+  default_user: owner
+  acme_email: you@example.com
+  planner: ""
+  builder_x86: ""
+  builder_arm: ""
+hosts: []
+"""
+
+TEMPLATE_USERS_FIXTURE = """{ lib, ... }:
+{
+  baxian.proxy.users = {
+    owner = {
+      protocols = [ "reality" "hysteria2" ];
+      dedicatedInbound = false;
+      note = "主用户";
+    };
+  };
+}
+"""
+
+
 class FleetYamlTests(unittest.TestCase):
-    def test_starter_fleet_yaml_parses_and_matches_json(self):
+    def test_repo_fleet_yaml_invariants_and_matches_json(self):
+        """对仓库当前 fleet.yaml 只测结构不变量，避免用户 init.sh 改域名/用户名后单测失败。"""
         data = fleet_yaml.load(ROOT / "fleet.yaml", force_subset=True)
-        self.assertEqual(data["site"]["base_domain"], "example.com")
-        self.assertEqual(data["site"]["default_user"], "owner")
-        self.assertEqual(data["hosts"], [])
+        site = data.get("site") or {}
+        self.assertTrue(isinstance(site.get("base_domain"), str) and site["base_domain"].strip())
+        self.assertTrue(isinstance(site.get("default_user"), str) and site["default_user"].strip())
+        self.assertIsInstance(data.get("hosts"), list)
         expected = fleet_yaml.render_json(data)
         self.assertEqual((ROOT / "fleet.json").read_text(encoding="utf-8"), expected)
+
+    def test_template_default_fixture_parses(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fy = Path(tmp) / "fleet.yaml"
+            fy.write_text(TEMPLATE_FLEET_FIXTURE, encoding="utf-8")
+            data = fleet_yaml.load(fy, force_subset=True)
+            self.assertEqual(data["site"]["base_domain"], "example.com")
+            self.assertEqual(data["site"]["default_user"], "owner")
+            self.assertEqual(data["hosts"], [])
+            exported = fleet_yaml.nix_export(data)
+            self.assertEqual(exported["hosts"], {})
 
     def test_subset_and_auto_selectors(self):
         sample = """
@@ -45,6 +82,22 @@ hosts:
     stack: system-manager
     status: live
     ssh: micro1
+  - name: nominal1g
+    domain: nominal1g.demo.invalid
+    shape:
+      arch: x86_64
+      ram_gb: 0.95
+    stack: system-manager
+    status: pending
+    ssh: nominal1g
+  - name: planned1
+    domain: planned1.demo.invalid
+    shape:
+      arch: x86_64
+      ram_gb: 8
+    stack: system-manager
+    status: planned
+    ssh: planned1
   - name: x86big
     domain: x86big.demo.invalid
     shape:
@@ -71,14 +124,78 @@ hosts:
             self.assertEqual(fleet_yaml.auto_builder(data, "aarch64"), "armbig")
             exported = fleet_yaml.nix_export(data)
             self.assertEqual(exported["site"]["default_user"], "alice")
-            self.assertEqual(sorted(exported["hosts"].keys()), ["armbig", "micro1", "x86big"])
+            # planned 不应导出进 fleet.json（避免 flake.nix 因缺少 hosts-sm/<name>.nix 崩溃）
+            self.assertNotIn("planned1", exported["hosts"])
+            self.assertEqual(sorted(exported["hosts"].keys()), ["armbig", "micro1", "nominal1g", "x86big"])
+
+    def test_auto_selectors_accept_nominal_1gb_and_skip_micro(self):
+        """标称 1 GB 实测 ~0.95 GB 可作为 planner/builder；< 0.85 GB 微型实例仍跳过。"""
+        sample = """updated: 2026-05-01
+site:
+  base_domain: demo.invalid
+  default_user: alice
+  acme_email: alice@demo.invalid
+hosts:
+  - name: micro1
+    domain: micro1.demo.invalid
+    shape:
+      arch: x86_64
+      ram_gb: 0.84
+    stack: system-manager
+    status: live
+    ssh: micro1
+  - name: vps1g
+    domain: vps1g.demo.invalid
+    shape:
+      arch: x86_64
+      ram_gb: 0.95
+    stack: system-manager
+    status: live
+    ssh: vps1g
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            fy = Path(tmp) / "fleet.yaml"
+            fy.write_text(sample, encoding="utf-8")
+            data = fleet_yaml.load(fy, force_subset=True)
+            self.assertEqual(fleet_yaml.auto_planner(data), "vps1g")
+            self.assertEqual(fleet_yaml.auto_builder(data, "x86_64"), "vps1g")
+
+            only_micro = sample.split("  - name: vps1g")[0]
+            fy.write_text(only_micro, encoding="utf-8")
+            data_micro = fleet_yaml.load(fy, force_subset=True)
+            self.assertEqual(fleet_yaml.auto_planner(data_micro), "")
+            self.assertEqual(fleet_yaml.auto_builder(data_micro, "x86_64"), "")
 
     def test_cli_site_and_get(self):
+        expected_domain = fleet_yaml.load(ROOT / "fleet.yaml", force_subset=True)["site"]["base_domain"]
         r = subprocess.run(
             [sys.executable, str(ROOT / "scripts/fleet_yaml.py"), "--site", "base_domain"],
             capture_output=True, text=True, check=True,
         )
-        self.assertEqual(r.stdout.strip(), "example.com")
+        self.assertTrue(r.stdout.strip())
+        self.assertEqual(r.stdout.strip(), expected_domain)
+
+    def test_check_sanitized_auto_template_uses_parsed_base_domain(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # 注释里含 base_domain: example.com，但实际 site.base_domain 已改为真实域名
+            (root / "fleet.yaml").write_text(
+                "# 示例原先是 base_domain: example.com\n"
+                "updated: 2026-05-01\n"
+                "site:\n"
+                "  base_domain: myproxy.invalid\n"
+                "  default_user: alice\n"
+                "  acme_email: ops@myproxy.invalid\n"
+                "hosts: []\n",
+                encoding="utf-8",
+            )
+            (root / ".sops.yaml").write_text("keys: []\n", encoding="utf-8")
+            r = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/check-sanitized.py"), "--root", str(root), "--auto-template"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("常规安全模式", r.stdout)
 
     @unittest.skipUnless(
         all(shutil.which(c) for c in ("sops", "age-keygen", "jq", "openssl", "uuidgen")),
@@ -91,9 +208,13 @@ hosts:
             (repo / "scripts").mkdir()
             (repo / "modules").mkdir()
             (repo / "secrets").mkdir()
-            for name in ("fleet.yaml", "fleet.json", ".sops.yaml.example"):
-                shutil.copy2(ROOT / name, repo / name)
-            shutil.copy2(ROOT / "modules/users.nix", repo / "modules/users.nix")
+            shutil.copy2(ROOT / ".sops.yaml.example", repo / ".sops.yaml.example")
+            (repo / "fleet.yaml").write_text(TEMPLATE_FLEET_FIXTURE, encoding="utf-8")
+            (repo / "fleet.json").write_text(
+                fleet_yaml.render_json(fleet_yaml.load(repo / "fleet.yaml", force_subset=True)),
+                encoding="utf-8",
+            )
+            (repo / "modules/users.nix").write_text(TEMPLATE_USERS_FIXTURE, encoding="utf-8")
             for name in ("init.sh", "fleet_yaml.py"):
                 shutil.copy2(ROOT / "scripts" / name, repo / "scripts" / name)
             age_key = Path(tmp) / "keys.txt"
@@ -124,12 +245,13 @@ hosts:
             sec = json.loads(dec.stdout)
             self.assertIn("alice", sec["users"])
             self.assertIn("vless_uuid", sec["users"]["alice"])
+            alice_uuid = sec["users"]["alice"]["vless_uuid"]
             # 验证 fleet.json 同步且 users.nix 已替换主用户
             fj = json.loads((repo / "fleet.json").read_text(encoding="utf-8"))
             self.assertEqual(fj["site"]["base_domain"], "demo.invalid")
             self.assertEqual(fj["site"]["default_user"], "alice")
             self.assertIn("alice = {", (repo / "modules/users.nix").read_text(encoding="utf-8"))
-            # 幂等重跑
+            # 幂等重跑（相同用户，凭据不变）
             r2 = subprocess.run(
                 [
                     BASH, str(repo / "scripts/init.sh"),
@@ -142,6 +264,30 @@ hosts:
                 cwd=repo, capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(r2.returncode, 0, r2.stderr)
+            # 更换 --user 重跑：合并新用户 bob 凭据，同时保留 alice 凭据，且不打印明文
+            r3 = subprocess.run(
+                [
+                    BASH, str(repo / "scripts/init.sh"),
+                    "--domain", "demo.invalid",
+                    "--email", "ops@demo.invalid",
+                    "--user", "bob",
+                    "--age-key", str(age_key),
+                    "--non-interactive",
+                ],
+                cwd=repo, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(r3.returncode, 0, r3.stderr)
+            dec3 = subprocess.run(
+                ["sops", "-d", "--output-type", "json", str(repo / "secrets/secrets.sops.yaml")],
+                env=env, capture_output=True, text=True, check=True,
+            )
+            sec3 = json.loads(dec3.stdout)
+            self.assertEqual(sec3["users"]["alice"]["vless_uuid"], alice_uuid)
+            self.assertIn("bob", sec3["users"])
+            self.assertIn("vless_uuid", sec3["users"]["bob"])
+            self.assertNotIn(sec3["users"]["bob"]["hysteria2_password"], r3.stdout + r3.stderr)
+            self.assertNotIn("AGE-SECRET-KEY-", r3.stdout + r3.stderr)
+            self.assertIn("bob = {", (repo / "modules/users.nix").read_text(encoding="utf-8"))
 
     def test_audit_and_traffic_use_fleet_yaml_ssh(self):
         import importlib.util
