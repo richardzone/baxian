@@ -19,7 +19,7 @@ description: 日常运维与排障向导：运行冒烟测试、排查代理连�
 
 ### 场景 1：代理连不上 / 排障诊断
 
-参考 [troubleshooting.md](../baxian-setup/references/troubleshooting.md) 与 [docs/runbook.md](../../docs/runbook.md)，按以下只读顺序快速定位：
+参考 [troubleshooting.md](../baxian-setup/references/troubleshooting.md) 与仓库根目录的 `docs/runbook.md`，按以下只读顺序快速定位：
 
 1. **先跑端到端冒烟测试**：
    ```bash
@@ -76,9 +76,14 @@ VPS 重装系统后 SSH host key 会变化，导致节点无法解密自己的 `
 
 ### 场景 4：回滚到上一版配置
 
-如果新部署导致异常，按 [docs/runbook.md](../../docs/runbook.md) 流程执行（需门禁 4 确认）：
+如果新部署导致异常，按仓库根目录 `docs/runbook.md` 流程执行（需门禁 4 确认）：
 - **方式 A（推荐，从本机 Git 回滚）**：`git revert <commit>` → `./scripts/check-all.sh` → `./scripts/deploy.sh '<host>'`。
-- **方式 B（紧急在节点回切上一代 Nix profile）**：先列出节点 `/nix/var/nix/profiles/system-manager-profiles/` 下可用的历史 generation，经用户确认后执行对应 generation 的 `bin/activate` 并重测 `smoke-test.sh`。
+- **方式 B（紧急在节点回切上一代 Nix profile）**：先只读查看目标机 `/nix/var/nix/profiles/system-manager-profiles/` 下历史 generation 指向的真实 `/nix/store/...` 路径，经用户确认后从本机执行：
+  ```bash
+  ./scripts/deploy.sh '<host>' --activate '<上一代 /nix/store/... 路径>'
+  ./scripts/smoke-test.sh '<host>'
+  ```
+  > 不要绕过 `deploy.sh --activate` 直接手跑远端 `bin/activate`，否则会跳过 GC root 登记、SELinux `restorecon`、`baxian-render-config --check` 重启和 PID 稳定性自检。
 
 ---
 

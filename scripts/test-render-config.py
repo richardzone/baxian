@@ -221,16 +221,49 @@ exit 0
                 self.assertTrue(link.is_symlink(), f"缺少自动发现软链: {link}")
                 self.assertEqual(os.readlink(link), f"../../skills/{name}")
                 self.assertTrue((link / "SKILL.md").is_file(), f"软链指向无效: {link}")
-        # 校验 README / AGENTS / skills 下所有相对 Markdown 链接有效
+        # 校验 README / AGENTS / skills 以及通过 .agents/skills、.claude/skills 软链访问时的词法相对链接都有效
         md_files = [ROOT / "README.md", ROOT / "AGENTS.md"] + sorted(skills_dir.rglob("*.md"))
+        for name in sorted(expected):
+            for auto_dir in (ROOT / ".agents/skills", ROOT / ".claude/skills"):
+                md_files.append(auto_dir / name / "SKILL.md")
         for md in md_files:
             content = md.read_text(encoding="utf-8")
             for m in re.finditer(r"\[[^\]]+\]\(([^)]+)\)", content):
                 target = m.group(1).split("#", 1)[0].strip()
                 if not target or target.startswith(("http://", "https://", "mailto:")):
                     continue
-                resolved = (md.parent / target).resolve()
-                self.assertTrue(resolved.exists(), f"{md.relative_to(ROOT)} 存在断链: {target}")
+                # 同时检查词法路径（不提前解引用软链）与真实路径
+                lexical = Path(os.path.normpath(os.path.join(str(md.parent), target)))
+                self.assertTrue(lexical.exists(), f"{md.relative_to(ROOT)} 存在词法断链: {target} -> {lexical}")
+                self.assertTrue((md.parent / target).resolve().exists(), f"{md.relative_to(ROOT)} 存在断链: {target}")
+
+    def test_scripts_security_and_audit_log_udp(self):
+        # fleet-status.sh: 禁用 accept-new，转义 DOMAIN，支持 --help
+        fs_src = (ROOT / "scripts/fleet-status.sh").read_text(encoding="utf-8")
+        self.assertNotIn("accept-new", fs_src)
+        self.assertIn("printf -v q_domain '%q'", fs_src)
+        r_help = subprocess.run(["/bin/bash", str(ROOT / "scripts/fleet-status.sh"), "--help"], capture_output=True, text=True)
+        self.assertEqual(r_help.returncode, 0)
+
+        # patch-host.sh: set -u 下不得裸展开 $PRETTY_NAME 或 $VERSION_ID
+        ph_src = (ROOT / "scripts/patch-host.sh").read_text(encoding="utf-8")
+        self.assertNotRegex(ph_src, r"\$PRETTY_NAME\b")
+        self.assertNotRegex(ph_src, r"\$VERSION_ID\b")
+
+        # audit-log.py: 同时解析 TCP 与 UDP/Hysteria2 (packet) 连接日志
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("audit_log", ROOT / "scripts/audit-log.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        sample = (
+            "INFO[0001] [alice] inbound connection to example.com:443\n"
+            "INFO[0002] [alice] inbound packet connection to 1.1.1.1:443\n"
+            "INFO[0003] [bob] inbound packet connection to quic.example.invalid:443\n"
+        )
+        parsed = mod.parse(sample)
+        self.assertEqual(parsed["alice"]["example.com"], 1)
+        self.assertEqual(parsed["alice"]["1.1.1.1"], 1)
+        self.assertEqual(parsed["bob"]["quic.example.invalid"], 1)
 
 
 if __name__ == "__main__":

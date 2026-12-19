@@ -29,14 +29,16 @@ description: 可选 Cloudflare 扩展配置向导：独立开启 Cloudflare Work
 
 ## 扩展 A：Cloudflare Worker 订阅链接
 
-1. **前置确认**：检查用户域名是否已接入 Cloudflare DNS，以及 `secrets/admin.sops.yaml` 是否已配置（若未配置，按参考手册引导用户创建最小权限 Token 并仅加密给 admin 存入 `secrets/admin.sops.yaml`，不要让用户把 Token 直接粘贴进聊天，引导他们在本机终端用 `sops` 写入）。
-2. **配置 `fleet.yaml` 的 `site:` 字段**：`sub_domain`（如 `sub.<域名>`）和 `sub_worker_name`（如 `baxian-sub`）→ 运行 `python3 scripts/fleet_yaml.py --write-json` → 跑 `./scripts/check-all.sh` → 本地 `git commit`。
+1. **前置确认**：检查用户域名是否已接入 Cloudflare DNS，以及 `secrets/admin.sops.yaml` 是否已配置（若未配置，按参考手册引导用户创建最小权限 Token 与 32 位以上 `subscription_token`，并由用户在本机终端用 `sops` 仅加密给 admin 存入 `secrets/admin.sops.yaml`；**不要**让用户把 Token 直接粘贴进聊天）。
+2. **配置 `fleet.yaml` 的 `site:` 字段**：填入 `cloudflare_account_id`、`cloudflare_zone_id`、`sub_domain`（如 `sub.<域名>`）和 `sub_worker_name`（如 `baxian-sub`）→ 运行 `python3 scripts/fleet_yaml.py --write-json` → 跑 `./scripts/check-all.sh` → 本地 `git commit`。
 3. **【门禁 5 确认】**后发布（严禁省略 `--no-print-links`）：
    ```bash
    ./scripts/publish-subscriptions.sh --no-print-links
    ```
-4. 告诉用户怎样在本机终端自行查看订阅链接（不要由 AI 打印）：
-   - 引导用户按参考手册命令在本机终端读取 `secrets/admin.sops.yaml` 中的 `sub_token`，拼接 `https://<sub_domain>/<token>/singbox`（或 `/clash`、`/uris`）。
+4. 告诉用户怎样在**自己的本机终端**查看订阅链接（不要由 AI 运行 `--links` 或打印链接）：
+   ```bash
+   ./scripts/publish-subscriptions.sh --links
+   ```
 
 ---
 
@@ -46,7 +48,7 @@ description: 可选 Cloudflare 扩展配置向导：独立开启 Cloudflare Work
 2. **引导用户在 Cloudflare 控制台完成一次性准备**（详细步骤见参考手册）：
    - 建 D1 数据库，记下 Database ID；
    - 在 Zero Trust → Access → Applications 建 Self-hosted 应用保护 `fleet.<域名>`（Include Emails 仅填自己的邮箱，不要加 `Everyone`；**不要**把 `fleet-ingest.<域名>` 加进 Access），记下 Team domain 与 AUD Tag。
-3. **更新 `fleet.yaml` 的 `site:` 字段**：填入 `fleet_domain`、`fleet_ingest_domain`、`fleet_worker_name`、`fleet_d1_id`、`access_team`、`access_aud` → 跑 `python3 scripts/fleet_yaml.py --write-json` → `./scripts/check-all.sh` → 本地 `git commit`（若用户绑定了自己的远程仓再 `git push`）。
+3. **更新 `fleet.yaml` 的 `site:` 字段**：填入 `cloudflare_account_id`、`cloudflare_zone_id`、`fleet_domain`、`fleet_ingest_domain`、`fleet_worker_name`、`fleet_d1_id`、`access_team`、`access_aud` → 跑 `python3 scripts/fleet_yaml.py --write-json` → `./scripts/check-all.sh` → 本地 `git commit`（若用户绑定了自己的远程仓再 `git push`）。
 4. **【门禁 4 确认】**重新部署节点，启用 5 分钟 SSHSIG 状态自报定时器：
    - 单节点：`./scripts/deploy.sh '<host>'`
    - 多节点：`./scripts/deploy-fleet.sh --all`
@@ -55,4 +57,4 @@ description: 可选 Cloudflare 扩展配置向导：独立开启 Cloudflare Work
    ./scripts/publish-fleet-dashboard.sh
    ```
    确认脚本内置探针通过（`fleet.<域名>` 返回 302 跳转 Access 登录，`fleet-ingest.<域名>` 拒绝 GET 返回 404）。
-6. **可选离线邮件告警（Resend）**：仅在用户主动需要时，按参考手册配置独立发件子域名、`alert_from` / `alert_to`，再由用户在本机终端交互运行 `./scripts/set-fleet-alert-key.sh`（无回显输入 Resend Key）。
+6. **可选离线邮件告警（Resend）**：仅在用户主动需要时，按参考手册配置独立发件子域名，并在 `fleet.yaml` 的 `site:` 段填入 `alert_from` / `alert_to` → 先同步 `python3 scripts/fleet_yaml.py --write-json` 并提交 → 拿到门禁 5 确认后重跑 `./scripts/publish-fleet-dashboard.sh --no-probe`（先把 `ALERT_FROM` / `ALERT_TO` 写入 Worker 环境变量）→ 最后由用户在**本机终端**交互运行 `./scripts/set-fleet-alert-key.sh`（无回显输入 Resend Key）。

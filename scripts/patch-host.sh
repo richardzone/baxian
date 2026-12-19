@@ -54,7 +54,7 @@ set -uo pipefail
 export LC_ALL=C PATH=/run/system-manager/sw/bin:/usr/sbin:/usr/bin:/sbin:/bin
 . /etc/os-release
 kr=$(uname -r)
-echo "系统        $PRETTY_NAME"
+echo "系统        ${PRETTY_NAME:-${ID:-unknown}}"
 echo "内核        ${kr}（已运行 $(awk '{printf "%d", $1/86400}' /proc/uptime) 天）"
 
 mtime() { [ -e "$1" ] && date -d "@$(stat -c %Y "$1")" '+%F %R %z'; }
@@ -161,14 +161,14 @@ if command -v apt-get >/dev/null; then
   procmd=$(command -v pro || command -v ua || true)
   if [ -n "$procmd" ] && "$procmd" status 2>/dev/null | grep -Eq '^esm-infra +yes +enabled'; then
     echo "Ubuntu Pro  已 attach，esm-infra 已启用"
-  elif [ "$VERSION_ID" = 20.04 ]; then
+  elif [ "${VERSION_ID:-}" = 20.04 ]; then
     echo "Ubuntu Pro  未启用 esm-infra"
     echo "            ⚠️ 20.04 已过标准支持期：不开 ESM 就收不到安全更新"
   fi
 elif [ "$mem" != ok ]; then
   echo "安全更新    未查：$mem"
 else
-  cache=$(for r in $(dnf -C -q repolist --enabled 2>/dev/null | awk 'NR>1{print $1}' | grep -E '^ol8_(baseos|appstream|UEK)'); do
+  cache=$(for r in $(dnf -C -q repolist --enabled 2>/dev/null | awk 'NR>1{print $1}' | grep -Ei '^(ol[0-9]+_(baseos|appstream|UEK)|baseos|appstream)'); do
             f=/var/cache/dnf/$r.solv; [ -f "$f" ] && echo "$(mtime "$f") $r"
           done | sort | head -1)
   if adv=$(dnf -C -q updateinfo list --security 2>/dev/null); then
@@ -254,7 +254,7 @@ if command -v apt-get >/dev/null; then
     exit 2
   fi
   procmd=$(command -v pro || command -v ua || true)
-  if [ "$VERSION_ID" = 20.04 ] && ! { [ -n "$procmd" ] && "$procmd" status 2>/dev/null | grep -Eq '^esm-infra +yes +enabled'; }; then
+  if [ "${VERSION_ID:-}" = 20.04 ] && ! { [ -n "$procmd" ] && "$procmd" status 2>/dev/null | grep -Eq '^esm-infra +yes +enabled'; }; then
     echo "Ubuntu 20.04 已过标准支持期，没启用 esm-infra 就拿不到安全更新。" >&2
     echo "请先由用户自行 attach Ubuntu Pro，再重跑 --apply。" >&2
     exit 2

@@ -104,7 +104,12 @@
 1. 在 [Resend](https://resend.com/) 添加一个**独立发件子域名**（例如 `alert.yourdomain.com`）并按提示在 Cloudflare DNS 加 SPF / DKIM / 退信 MX 记录。
    - **重要**：不要在根域名开 Cloudflare Email Routing，避免接管你原本的企业邮/个人邮 MX！
 2. 在 Resend 创建一个 `Sending access` 的 API Key，限定只能从 `alert.yourdomain.com` 发信。
-3. 在 `fleet.yaml` 的 `site:` 段填入 `alert_from`（如 `fleet@alert.yourdomain.com`）和 `alert_to`（你的收件邮箱），重新跑一次 `./scripts/publish-fleet-dashboard.sh --no-probe`。
+3. 在 `fleet.yaml` 的 `site:` 段填入 `alert_from`（如 `fleet@alert.yourdomain.com`）和 `alert_to`（你的收件邮箱），同步 `fleet.json`、提交并更新 Worker 环境变量：
+   ```bash
+   python3 scripts/fleet_yaml.py --write-json
+   git add fleet.yaml fleet.json && git commit -m "feat: configure fleet alert email"
+   ./scripts/publish-fleet-dashboard.sh --no-probe
+   ```
 4. 在本机终端运行：
    ```bash
    ./scripts/set-fleet-alert-key.sh

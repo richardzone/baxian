@@ -64,7 +64,7 @@ def query(ssh_target, reset):
     )
     try:
         out = subprocess.run(
-            ["ssh", "-o", "ConnectTimeout=8", "-o", "BatchMode=yes", ssh_target, remote],
+            ["ssh", "-o", "ConnectTimeout=8", "-o", "BatchMode=yes", "--", ssh_target, remote],
             capture_output=True, text=True, timeout=45,
         )
     except subprocess.TimeoutExpired:

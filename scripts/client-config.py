@@ -554,11 +554,14 @@ def main():
     os.umask(0o077)
     ap = argparse.ArgumentParser(description="生成客户端配置")
     ap.add_argument("user", nargs="?", help="用户名（留空则取 fleet.yaml 的 site.default_user）")
+    ap.add_argument("--user", dest="user_opt", help="用户名（与位置参数等价）")
     ap.add_argument("--format", choices=["all", "links", "singbox", "clash", "uris"], default="all")
     ap.add_argument("--out-dir", help="输出目录（默认 build/<user>/）")
     args = ap.parse_args()
 
-    user = args.user
+    if args.user and args.user_opt and args.user != args.user_opt:
+        sys.exit(f"位置参数「{args.user}」与 --user「{args.user_opt}」不一致")
+    user = args.user_opt or args.user
     if not user:
         user = (fleet_yaml.load().get("site") or {}).get("default_user") or "owner"
 

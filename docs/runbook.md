@@ -16,9 +16,10 @@
 #    CNAME  _acme-challenge.node2.<base_domain> -> <subdomain>.auth.acme-dns.io
 #    并在云控制台放行 TCP 443 + UDP 30000-30030
 
-# 3) 提交并跑离线总检
-git add -A && git commit -m "feat: add node2"
+# 3) 暂存、跑离线总检并提交
+git add -A
 ./scripts/check-all.sh
+git commit -m "feat: add node2"
 
 # 4) 先构建不激活（微型实例加 --builder <同架构大内存节点>）
 ./scripts/deploy.sh node2 --build
@@ -70,11 +71,10 @@ git add fleet.yaml fleet.json && git commit -m "chore: mark node2 live"
 用户清单在 [modules/users.nix](../modules/users.nix)（字面量 Nix 属性集）：
 
 - **开通新用户**：
-  1. 在 `modules/users.nix` 加一条用户定义（可指定 `protocols`、`note`、`expires`）。
-  2. `./scripts/keygen.sh --user guest-alice` 生成独立随机凭据。
-  3. `SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt sops secrets/secrets.sops.yaml` 将 `users` 段粘进去并保存。
-  4. 提交 → 部署到节点（`./scripts/deploy-fleet.sh --all` 或逐台 `deploy.sh`）。
-  5. `./scripts/client-config.py guest-alice` 生成配置在 `build/guest-alice/`，用端到端加密渠道发给对方。
+  1. 在 `modules/users.nix` 加一条用户定义（可指定 `protocols`、`note`、`expires`；注意 `expires` 仅作提醒，不会自动失效）。
+  2. `./scripts/keygen.sh --user guest-alice --write-sops` 静默生成独立随机凭据并直接加密写入 `secrets/secrets.sops.yaml`（零明文输出；如需手工编辑也可用 `SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt sops secrets/secrets.sops.yaml`）。
+  3. 跑 `./scripts/check-all.sh` 并提交 → 部署到节点（单节点 `./scripts/deploy.sh <host>`，多节点 `./scripts/deploy-fleet.sh --all`）。
+  4. `./scripts/client-config.py guest-alice` 生成配置在 `build/guest-alice/`，用端到端加密渠道发给对方。
 - **临时停用**：在 `modules/users.nix` 给该用户加 `enable = false;` → 重新部署。
 - **彻底撤销**：删除 `modules/users.nix` 里该用户条目 → 重新部署，凭据立即失效。
 

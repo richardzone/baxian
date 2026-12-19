@@ -257,7 +257,7 @@ class AddHostTests(unittest.TestCase):
                 encoding="utf-8",
             )
             (repo / "modules/users.nix").write_text(TEMPLATE_USERS, encoding="utf-8")
-            for name in ("init.sh", "add-host.sh", "fleet_yaml.py"):
+            for name in ("init.sh", "add-host.sh", "fleet_yaml.py", "keygen.sh"):
                 shutil.copy2(ROOT / "scripts" / name, repo / "scripts" / name)
             # mock deploy.sh（仅响应 --prepare-nix-only）
             mock_deploy = repo / "scripts/deploy.sh"
@@ -413,6 +413,48 @@ esac
             self.assertEqual(json.loads(dec_by_host2.stdout)["acmedns_password"], "p1-secret")
             fdata2 = fleet_yaml.load(repo / "fleet.yaml", force_subset=True)
             self.assertEqual(fdata2["hosts"][0]["host_key"], " ".join(Path(f"{hk2}.pub").read_text().split()[:2]))
+
+            # 4) keygen.sh --user bob --write-sops 静默写入 secrets/secrets.sops.yaml（stdout 零明文，且幂等不覆盖）
+            r_kg = subprocess.run(
+                [BASH, str(repo / "scripts/keygen.sh"), "--user", "bob", "--write-sops"],
+                cwd=repo, env=base_env, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(r_kg.returncode, 0, r_kg.stderr)
+            self.assertEqual(r_kg.stdout, "", f"--write-sops 不得向 stdout 打印任何内容: {r_kg.stdout!r}")
+            dec_users = json.loads(
+                subprocess.run(
+                    ["sops", "-d", "--output-type", "json", str(repo / "secrets/secrets.sops.yaml")],
+                    env=base_env, capture_output=True, text=True, check=True,
+                ).stdout
+            )["users"]
+            self.assertIn("alice", dec_users)
+            self.assertIn("bob", dec_users)
+            bob_before = dict(dec_users["bob"])
+            for k in ("vless_uuid", "hysteria2_password", "tuic_uuid", "tuic_password", "naive_password"):
+                self.assertTrue(bob_before.get(k), f"缺少字段 {k}")
+                self.assertNotIn(bob_before[k], r_kg.stderr)
+            # 再次运行应保持幂等、不覆盖已有凭据
+            r_kg2 = subprocess.run(
+                [BASH, str(repo / "scripts/keygen.sh"), "--user", "bob", "--write-sops"],
+                cwd=repo, env=base_env, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(r_kg2.returncode, 0, r_kg2.stderr)
+            self.assertEqual(r_kg2.stdout, "")
+            dec_users2 = json.loads(
+                subprocess.run(
+                    ["sops", "-d", "--output-type", "json", str(repo / "secrets/secrets.sops.yaml")],
+                    env=base_env, capture_output=True, text=True, check=True,
+                ).stdout
+            )["users"]
+            self.assertEqual(dec_users2["bob"], bob_before)
+
+    def test_keygen_missing_arg_errors_cleanly(self):
+        p = subprocess.run(
+            [BASH, str(ROOT / "scripts/keygen.sh"), "--user"],
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("--user", p.stderr)
 
 
 if __name__ == "__main__":

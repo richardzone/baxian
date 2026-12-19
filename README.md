@@ -15,11 +15,13 @@
 
 ```text
 帮我用 <本仓库地址> 搭建一台属于我自己的代理节点：
-1. 先把它 git clone 到本地一个新目录（顺手执行 git remote remove origin，纯本地使用，不需要建远程仓库），然后读取仓库里的 AGENTS.md 并调用 baxian-setup skill；
-2. 默认按单节点流程一步步带我完成，只问我最少的必填信息，不要提前问多节点或 Cloudflare 扩展；
-3. 遇到需要我备份密钥、配 DNS、开云安全组或写入/部署到服务器时，务必停下来讲清操作步骤并等我确认；
-4. 严禁在对话里打印任何私钥、明文密码、客户端配置内容或带 token 的订阅链接。
+1. 先把它 git clone 到本地一个新目录（例如 ~/my-baxian），进入该目录并执行 git remote remove origin（纯本地使用，不需要建远程仓库）；
+2. 直接读取该目录下的 AGENTS.md 和 skills/baxian-setup/SKILL.md，后续所有命令都在该目录内执行；
+3. 默认按单节点流程一步步带我完成，只问我最少的必填信息，不要提前问多节点或 Cloudflare 扩展；
+4. 遇到需要我备份密钥、配 DNS、开云安全组或写入/部署到服务器时，务必停下来讲清操作步骤并等我确认；
+5. 严禁在对话里打印任何私钥、明文密码、客户端配置内容或带 token 的订阅链接。
 ```
+> 提示：首次搭完后，以后直接用 Claude Code / Codex / Antigravity 打开该目录（`~/my-baxian`），就会自动发现下面 4 个 `/baxian-*` Skills。
 
 ### 方式 B：已经 clone 并打开了本仓库目录
 
@@ -101,9 +103,10 @@ git remote remove origin
 #    CNAME  _acme-challenge.node1.yourdomain.com -> <subdomain>.auth.acme-dns.io
 #    并在云控制台安全组放行 TCP 443 与 UDP 30000-30030
 
-# 4. 本地提交并运行离线总检（不需要 git push）
-git add -A && git commit -m "chore: init site and add node1"
+# 4. 暂存、跑离线总检并本地提交（不需要 git push）
+git add -A
 ./scripts/check-all.sh
+git commit -m "chore: init site and add node1"
 
 # 5. 先只构建确认无误，再激活部署
 ./scripts/deploy.sh node1 --build

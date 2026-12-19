@@ -17,24 +17,25 @@ description: 管理 baxian 代理用户与客户端配置：新增亲友/临时�
 
 ## 常见场景与执行步骤
 
-### 场景 1：新增用户（普通用户或带过期时间的临时用户）
+### 场景 1：新增用户（普通用户或临时用户）
 
 1. **向用户确认最少信息**：
    - 用户名（须以字母或下划线开头，仅字母/数字/下划线/连字符，如 `bob`）
-   - 可选：到期日期（`YYYY-MM-DD`，默认永久不填）、备注（`note`）、是否需要独立端口（`dedicatedInbound`，绝大多数人填 `false` 即可）
+   - 可选：到期提醒日期（`YYYY-MM-DD`，默认不填；**务必告知用户：`expires` 仅作记录与提醒，不会自动断连**，到期后需按「场景 2」把该用户设为 `enable = false;` 并重新部署才会生效）、备注（`note`）、是否需要独立端口（`dedicatedInbound`，绝大多数人填 `false` 即可）
 2. **编辑 `modules/users.nix`**，在 `baxian.proxy.users = { ... };` 内追加该用户块（参考仓库里主用户的写法，默认开启 `[ "reality" "hysteria2" ]`）：
    ```nix
    bob = {
      protocols = [ "reality" "hysteria2" ];
      dedicatedInbound = false;
-     expires = "2026-12-31"; # 可选，无到期日则省略或填 null
+     expires = "2026-12-31"; # 可选：仅作记录提醒，不会自动失效
      note = "朋友临时使用";
    };
    ```
-3. **生成并加密该用户随机凭据**（脚本不会在终端打印明文）：
+3. **静默生成并直接加密写入 `secrets/secrets.sops.yaml`**（**务必带 `--write-sops`**；不带 `--write-sops` 会把明文打印到 stdout，**禁止**在 AI 对话中裸跑）：
    ```bash
-   ./scripts/keygen.sh --user '<用户名>'
+   ./scripts/keygen.sh --user '<用户名>' --write-sops
    ```
+   - 脚本在内存中生成随机凭据并经 `sops` 加密合并进 `secrets/secrets.sops.yaml`，明文既不落盘也不打印；若该用户凭据已存在则会保留未动。
 4. **离线总检并本地提交**：
    ```bash
    git add modules/users.nix secrets/secrets.sops.yaml
@@ -47,22 +48,23 @@ description: 管理 baxian 代理用户与客户端配置：新增亲友/临时�
    - （仅凭据变化时 `deploy.sh` 会自动增量渲染并校验后再重启 `sing-box`。）
 6. **生成该用户的客户端配置**（绝不打印内容！）：
    ```bash
-   ./scripts/client-config.py --user '<用户名>'
+   ./scripts/client-config.py '<用户名>'
    ```
-   只把 `build/<用户名>/` 里的文件清单和导入建议发给用户。如果用户开启了 Cloudflare 订阅 Worker，再询问是否需要运行 `./scripts/publish-subscriptions.sh --no-print-links`（门禁 5）。
+   - 只把 `build/<用户名>/` 里的文件清单和导入建议发给用户（由用户经加密通道发给对方）。
+   - *说明*：Cloudflare 订阅 Worker（`publish-subscriptions.sh`）默认只发布 `SUB_USER`（即主用户 `site.default_user`），不会为新加的亲友生成独立订阅，直接发 `build/<用户名>/` 配置文件即可。
 
 ---
 
 ### 场景 2：停用或彻底撤销用户
 
-- **临时停用（保留凭据，方便以后恢复）**：
+- **临时停用（保留凭据，方便以后恢复；到期停用也走此流程）**：
   1. 在 `modules/users.nix` 该用户块中设置 `enable = false;`。
-  2. 跑 `./scripts/check-all.sh` → 本地 `git commit`。
+  2. `git add modules/users.nix` → 跑 `./scripts/check-all.sh` → 本地 `git commit`。
   3. 拿到门禁 4 确认后重新部署（`deploy.sh <host>` 或 `deploy-fleet.sh --all`）；`sing-box` 重载后该用户立即断连。
 - **彻底撤销（不再使用）**：
   1. 从 `modules/users.nix` 删除该用户块。
-  2. 提示用户可在本地终端用 `SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt sops secrets/secrets.sops.yaml` 删掉 `users.<用户名>` 键（或在用户同意下由脚本无回显删除）。
-  3. 跑 `./scripts/check-all.sh` → 本地 `git commit` → 门禁 4 确认后重新部署。
+  2. 提示用户在自己的本机终端（不要在 AI 对话内）运行 `SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt sops secrets/secrets.sops.yaml` 删掉 `users.<用户名>` 键。
+  3. `git add modules/users.nix secrets/secrets.sops.yaml` → 跑 `./scripts/check-all.sh` → 本地 `git commit` → 门禁 4 确认后重新部署。
 
 ---
 
@@ -71,10 +73,11 @@ description: 管理 baxian 代理用户与客户端配置：新增亲友/临时�
 当节点列表、域名或用户参数更新后：
 
 ```bash
-./scripts/client-config.py                 # 为所有启用用户生成
-./scripts/client-config.py --user '<名>'   # 只为单个用户生成
+./scripts/client-config.py              # 仅为默认主用户（fleet.yaml 的 site.default_user）生成
+./scripts/client-config.py '<用户名>'   # 为指定单个用户生成（亦兼容 --user '<用户名>'）
 ```
 
+- 如需为多个启用用户刷新，按用户名逐个运行即可。
 - 汇报 `build/<用户名>/` 下生成的文件路径与可用节点数即可，绝不打印文件内容。
 - 提醒用户：`build/` 已被 `.gitignore` 忽略，发给手机或其他设备请走 AirDrop / 端到端加密通道。
 
@@ -91,4 +94,5 @@ description: 管理 baxian 代理用户与客户端配置：新增亲友/临时�
   ```bash
   ./scripts/audit-log.py
   ```
-  - 均为只读 SSH 查询，直接汇总可读结果即可；不要把敏感目标地址以外的系统密钥或配置打印出来。
+  > 注意：需在对应 `hosts-sm/<host>.nix` 中开启 `baxian.proxy.auditLog = true` 才会记录按用户访问目标（默认关闭）。
+  - 均为只读 SSH 查询，直接汇总可读结果即可；不要把系统密钥或配置打印出来。

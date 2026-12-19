@@ -28,8 +28,9 @@ sys.path.insert(0, str(REPO / "scripts"))
 import fleet_yaml  # noqa: E402
 
 # 例：[owner] inbound connection to example.com:443
+# 或：[owner] inbound packet connection to 1.1.1.1:443（UDP / QUIC / Hysteria2）
 LINE_RE = re.compile(
-    r"\[(?P<user>[\w.\-]+)\]\s+inbound connection to\s+(?P<dest>\S+)"
+    r"\[(?P<user>[\w.\-]+)\]\s+inbound (?:packet )?connection to\s+(?P<dest>\S+)"
 )
 
 
@@ -62,7 +63,7 @@ def fetch(ssh_target, since):
     )
     try:
         r = subprocess.run(
-            ["ssh", "-o", "ConnectTimeout=8", "-o", "BatchMode=yes", ssh_target, remote],
+            ["ssh", "-o", "ConnectTimeout=8", "-o", "BatchMode=yes", "--", ssh_target, remote],
             capture_output=True, text=True, timeout=120,
         )
     except subprocess.TimeoutExpired:

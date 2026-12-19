@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 #
-# 生成随机凭据，输出 YAML（仅供粘贴进 sops 编辑界面或参考，切勿把明文落盘提交）：
-#   ./scripts/keygen.sh                        # 主用户 + hosts-sm/ 下全部主机
-#   ./scripts/keygen.sh --user guest-alice     # 只生成一个新用户的凭据
-#   ./scripts/keygen.sh --host node1           # 只生成一台主机的服务端密钥
+# 生成随机凭据：
+#   ./scripts/keygen.sh --user guest-alice --write-sops  # 推荐：静默生成并直接加密写入 secrets/secrets.sops.yaml（零明文输出、不落盘）
+#   ./scripts/keygen.sh                                  # 打印主用户 + hosts-sm/ 下全部主机 YAML（仅供本地终端手工粘贴）
+#   ./scripts/keygen.sh --user guest-alice               # 打印单个新用户的凭据 YAML（勿在 AI 对话中运行！）
+#   ./scripts/keygen.sh --host node1                     # 打印一台主机的服务端密钥 YAML
 #
 # 接入新机器推荐直接用 ./scripts/add-host.sh（会自动生成密钥、注册 acme-dns 并加密写入 secrets/hosts/<host>.sops.yaml）。
-# 依赖：openssl、uuidgen；生成主机密钥时需 sing-box（或 docker）。
+# 依赖：--write-sops 需 sops、python3；打印模式需 openssl、uuidgen；生成主机密钥时需 sing-box（或 docker）。
 
 set -euo pipefail
 
@@ -15,19 +16,108 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 err() { echo "错误: $*" >&2; exit 1; }
 
-for cmd in openssl uuidgen; do
-  command -v "$cmd" >/dev/null 2>&1 || err "找不到 $cmd"
-done
-
 only_user=""
 only_host=""
+write_sops=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --user) only_user="${2:-}"; shift 2 ;;
-    --host) only_host="${2:-}"; shift 2 ;;
+    --user) [ $# -ge 2 ] || err "--user 需要提供用户名"; only_user="$2"; shift 2 ;;
+    --host) [ $# -ge 2 ] || err "--host 需要提供主机名"; only_host="$2"; shift 2 ;;
+    --write-sops) write_sops=1; shift ;;
     -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
     *) err "未知参数: $1" ;;
   esac
+done
+
+if [ "$write_sops" = 1 ]; then
+  [ -n "$only_user" ] && [ -z "$only_host" ] || err "--write-sops 必须与 --user <用户名> 搭配使用（节点密钥请用 ./scripts/add-host.sh）"
+  printf '%s\n' "$only_user" | grep -Eq '^[A-Za-z_][A-Za-z0-9_-]*$' \
+    || err "用户名「${only_user}」不合法：必须以字母或下划线开头，仅含字母、数字、下划线、连字符"
+  command -v sops >/dev/null 2>&1 || err "找不到 sops"
+  command -v python3 >/dev/null 2>&1 || err "找不到 python3"
+  cd "$REPO_ROOT"
+  [ -s secrets/secrets.sops.yaml ] || err "缺少 secrets/secrets.sops.yaml（请先运行 ./scripts/init.sh）"
+  grep -q 'ENC\[' secrets/secrets.sops.yaml || err "secrets/secrets.sops.yaml 未加密，拒绝写入"
+  export SOPS_AGE_KEY_FILE="${SOPS_AGE_KEY_FILE:-$HOME/.config/sops/age/keys.txt}"
+  [ -r "$SOPS_AGE_KEY_FILE" ] || err "找不到可读的 age 私钥：${SOPS_AGE_KEY_FILE}"
+  status=$(python3 - "$only_user" <<'PY'
+import json, os, secrets, string, subprocess, sys, uuid
+from pathlib import Path
+
+os.umask(0o077)
+user = sys.argv[1]
+target = Path("secrets/secrets.sops.yaml")
+alphabet = string.ascii_letters + string.digits
+
+def randpw(n: int = 32) -> str:
+    return "".join(secrets.choice(alphabet) for _ in range(n))
+
+try:
+    dec = subprocess.run(
+        ["sops", "-d", "--output-type", "json", str(target)],
+        text=True, capture_output=True, check=True,
+    )
+except subprocess.CalledProcessError as e:
+    raise SystemExit(f"sops 解密 {target} 失败：{(e.stderr or '').strip()}")
+
+data = json.loads(dec.stdout)
+if not isinstance(data, dict):
+    data = {}
+users = data.get("users")
+if not isinstance(users, dict):
+    users = {}
+    data["users"] = users
+
+if user in users:
+    print("unchanged")
+    sys.exit(0)
+
+users[user] = {
+    "vless_uuid": str(uuid.uuid4()),
+    "hysteria2_password": randpw(),
+    "tuic_uuid": str(uuid.uuid4()),
+    "tuic_password": randpw(),
+    "naive_password": randpw(),
+}
+
+tmp = target.parent / f"{target.name}.tmp.{os.getpid()}"
+try:
+    res = subprocess.run(
+        [
+            "sops", "-e",
+            "--filename-override", str(target),
+            "--input-type", "json",
+            "--output-type", "yaml",
+            "/dev/stdin",
+        ],
+        input=json.dumps(data),
+        text=True, capture_output=True, check=True,
+    )
+    if "ENC[" not in res.stdout:
+        raise SystemExit("加密校验失败：未检测到 ENC[")
+    tmp.write_text(res.stdout, encoding="utf-8")
+    os.replace(tmp, target)
+except subprocess.CalledProcessError as e:
+    raise SystemExit(f"sops 加密失败：{(e.stderr or '').strip()}")
+finally:
+    if tmp.exists():
+        tmp.unlink()
+print("merged")
+PY
+)
+  case "$status" in
+    merged)
+      echo "已为用户 ${only_user} 生成随机凭据并加密写入 secrets/secrets.sops.yaml（明文未落盘、未打印）" >&2 ;;
+    unchanged)
+      echo "secrets/secrets.sops.yaml 中已存在用户 ${only_user} 的凭据，保留未动" >&2 ;;
+    *)
+      err "写入 secrets/secrets.sops.yaml 返回异常状态：${status}" ;;
+  esac
+  exit 0
+fi
+
+for cmd in openssl uuidgen; do
+  command -v "$cmd" >/dev/null 2>&1 || err "找不到 $cmd"
 done
 
 default_user=$(python3 "$REPO_ROOT/scripts/fleet_yaml.py" --site default_user 2>/dev/null || echo "owner")
