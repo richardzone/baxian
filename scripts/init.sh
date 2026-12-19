@@ -92,9 +92,16 @@ for _val in "$base_domain" "$acme_email" "$default_user"; do
   esac
 done
 
-# 校验根域名格式（禁止 :// 协议前缀、路径或空白）
-if [ -z "$base_domain" ] || [[ "$base_domain" == *"://"* ]] || printf '%s\n' "$base_domain" | grep -Eq '[[:space:]/]'; then
-  log "根域名「${base_domain}」不合法：请填纯域名（例如 myproxy.net），不要包含 :// 或空白"
+# 校验根域名格式（禁止示例占位域名、:// 协议前缀、路径、# 或空白）
+if [ -z "$base_domain" ] || [ "$base_domain" = "example.com" ] || [ "$base_domain" = "example.invalid" ] \
+   || [[ "$base_domain" == *"://"* ]] || printf '%s\n' "$base_domain" | grep -Eq '[[:space:]/#\\]'; then
+  log "根域名「${base_domain}」不合法：请填你自己的真实根域名（例如 myproxy.net），不要保留 example.com 或包含 ://、空白"
+  exit 1
+fi
+
+# 校验邮箱格式（禁止空白、#、反斜杠或缺少 @）
+if [ -z "$acme_email" ] || ! printf '%s\n' "$acme_email" | grep -Eq '^[^[:space:]#\\@]+@[^[:space:]#\\@]+\.[^[:space:]#\\@]+$'; then
+  log "ACME 通知邮箱「${acme_email}」不合法：请填写标准邮箱地址（不得含空白、# 或反斜杠）"
   exit 1
 fi
 
@@ -120,10 +127,10 @@ admin_pub=$(awk '/^# public key: /{print $4; exit}' "$age_key")
 if [ -z "$admin_pub" ] && command -v age-keygen >/dev/null 2>&1; then
   admin_pub=$(age-keygen -y "$age_key" 2>/dev/null || true)
 fi
-case "$admin_pub" in
-  age1*) ;;
-  *) log "无法从 ${age_key} 提取有效的 age 公钥"; exit 1 ;;
-esac
+if ! printf '%s\n' "$admin_pub" | grep -Eq '^age1[0-9a-z]{58}$'; then
+  log "无法从 ${age_key} 提取有效的 age 公钥"
+  exit 1
+fi
 log "admin age 公钥：${admin_pub}"
 
 # ── 4. 更新 fleet.yaml 并生成 fleet.json ──────────────────

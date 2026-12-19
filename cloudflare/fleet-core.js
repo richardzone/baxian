@@ -148,8 +148,10 @@ export function humanDuration(s) {
 }
 
 export function fmtTs(ts) {
-  if (!ts) return "—";
-  const d = new Date((ts + 8 * 3600) * 1000);
+  const n = Number(ts);
+  if (!Number.isFinite(n) || n <= 0) return "—";
+  const d = new Date((n + 8 * 3600) * 1000);
+  if (Number.isNaN(d.getTime())) return "—";
   return d.toISOString().slice(0, 16).replace("T", " ");
 }
 

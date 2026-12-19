@@ -2,6 +2,7 @@
 """用假命令跑 modules/proxy-sm.nix 里的 baxian-render-config --check（离线，不碰真凭据）。"""
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -144,6 +145,67 @@ class RenderCheck(unittest.TestCase):
         rc, out, _, _ = run(missing_field=True, check_mode=False)
         self.assertEqual(rc, 1, out)
         self.assertEqual(run.last_run_files, ["config.json"])
+
+    def test_base_sm_preactivation_assertion_names_have_no_spaces(self):
+        base_src = (ROOT / "modules/base-sm.nix").read_text(encoding="utf-8")
+        names = re.findall(r'preActivationAssertions[\s\S]*?name\s*=\s*"([^"]+)"', base_src)
+        self.assertTrue(names)
+        for n in re.findall(r'^\s+name\s*=\s*"([^"]+)";', base_src, re.M):
+            self.assertNotRegex(n, r"\s", f"system-manager preActivationAssertions.name 不可含空格: {n!r}")
+
+    def test_host_firewall_open_ufw_behavior(self):
+        nix_src = SRC.read_text(encoding="utf-8")
+        # 单端口区间 r.from == r.to 必须折叠为单端口而非 port-port
+        self.assertIn("if r.from == r.to then toString r.from", nix_src)
+        start = nix_src.index('hostFirewallOpen = pkgs.writeShellScriptBin "baxian-host-firewall-open" \'\'\n')
+        body = nix_src[nix_src.index("''\n", start) + 3:]
+        body = body[:body.index("\n  '';")]
+        script = (body
+                  .replace('${lib.concatStringsSep " " hostPorts.tcp}', "443")
+                  .replace('${lib.concatStringsSep " " hostPorts.udp}', "30000 30001-30030 31000")
+                  .replace("${pkgs.systemd}/bin/systemctl", "/bin/false")
+                  .replace("${pkgs.gnugrep}/bin/grep", "grep")
+                  .replace("''${", "${")
+                  .replace("/usr/bin/firewall-cmd", "/nonexistent/firewall-cmd")
+                  .replace("/usr/sbin/iptables", "/nonexistent/iptables")
+                  .replace("/usr/sbin/ip6tables", "/nonexistent/ip6tables"))
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            fake_ufw = t / "ufw"
+            fake_ufw.write_text(
+                f'''#!/bin/bash
+echo "LC_ALL=${{LC_ALL:-}} :: $*" >> "{t}/ufw.calls"
+if [ "$1" = status ]; then
+  [ "${{LC_ALL:-}}" = C ] && echo "Status: active" || echo "状态：激活"
+  exit 0
+fi
+if [ "${{UFW_FAIL:-0}}" = 1 ]; then
+  echo "ERROR: bad rule" >&2
+  exit 1
+fi
+exit 0
+''',
+                encoding="utf-8",
+            )
+            fake_ufw.chmod(0o755)
+            patched = script.replace("/usr/sbin/ufw", str(fake_ufw))
+            r_ok = subprocess.run(["/bin/bash", "-c", patched], capture_output=True, text=True)
+            self.assertEqual(r_ok.returncode, 0, r_ok.stderr)
+            calls = (t / "ufw.calls").read_text(encoding="utf-8").splitlines()
+            self.assertIn("LC_ALL=C :: allow 443/tcp", calls)
+            self.assertIn("LC_ALL=C :: allow 30000/udp", calls)
+            self.assertIn("LC_ALL=C :: allow 30001:30030/udp", calls)
+            self.assertIn("LC_ALL=C :: allow 31000/udp", calls)
+            self.assertIn("ufw 已放行", r_ok.stdout)
+
+            # ufw 返回失败时不得静默打印"ufw 已放行"，应告警
+            r_fail = subprocess.run(
+                ["/bin/bash", "-c", patched],
+                env=dict(os.environ, UFW_FAIL="1"),
+                capture_output=True, text=True,
+            )
+            self.assertNotIn("ufw 已放行", r_fail.stdout)
+            self.assertIn("放行失败", r_fail.stderr)
 
 
 if __name__ == "__main__":

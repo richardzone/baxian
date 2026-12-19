@@ -122,7 +122,11 @@ if ! grep -qE "^Host ([^#]* )?${host}( |$)" "$HOME/.ssh/config" 2>/dev/null; the
   {
     printf '\nHost %s\n    HostName %s\n    User %s\n' "$host" "${ssh_target#*@}" "${ssh_target%@*}"
     [ -n "$ssh_port" ] && printf '    Port %s\n' "$ssh_port"
-    printf '    IdentityFile %s\n    IdentitiesOnly yes\n' "$key"
+    if [[ "$key" == *[[:space:]]* ]]; then
+      printf '    IdentityFile "%s"\n    IdentitiesOnly yes\n' "$key"
+    else
+      printf '    IdentityFile %s\n    IdentitiesOnly yes\n' "$key"
+    fi
   } >> "$HOME/.ssh/config"
 elif [ -n "$ssh_target" ] || [ -n "$key" ] || [ -n "$ssh_port" ]; then
   log "⚠️  $HOME/.ssh/config 已存在 Host ${host}，将直接复用已有 SSH 配置（忽略本次 --ssh/--key/--port；如需修改 IP 或端口请编辑 $HOME/.ssh/config）"

@@ -57,7 +57,7 @@ def mac_reports(status_path: Path) -> dict:
 
 
 def script_json(obj) -> str:
-    return json.dumps(obj, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
 
 
 SHELL = """<!doctype html>

@@ -46,9 +46,10 @@ in
 
     # SELinux：selinux-policy 太旧（< 3.14.3-111，RHBZ#2118784）时 init_t 读不了
     # /var/lib 下的符号链接，DynamicUser + StateDirectory 的服务一启动就报 238。
+    # 注意：name 不能含空格（上游 system-manager 的 preActivationAssertionScript 未给 failed_assertions+=${name} 加引号）。
     system-manager.preActivationAssertions.selinux-var-lib-symlink = {
       enable = true;
-      name = "SELinux 允许 systemd 读 /var/lib 下的符号链接";
+      name = "selinux-var-lib-symlink";
       script = ''
         if [ -x /usr/sbin/getenforce ] && [ "$(/usr/sbin/getenforce)" = Enforcing ] && [ -x /usr/bin/sesearch ]; then
           if ! /usr/bin/sesearch -A -s init_t -t var_lib_t -c lnk_file -p read 2>/dev/null | ${pkgs.gnugrep}/bin/grep -q read; then

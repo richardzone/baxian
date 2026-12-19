@@ -8,7 +8,7 @@ const cf = new URL('../cloudflare/', import.meta.url);
 const coreUrl = process.env.FLEET_CORE_PATH
   ? pathToFileURL(path.resolve(process.env.FLEET_CORE_PATH)).href
   : new URL('fleet-core.js', cf).href;
-const { buildAlerts, buildStatuses, tenantEgress } = await import(coreUrl);
+const { buildAlerts, buildStatuses, fmtTs, tenantEgress } = await import(coreUrl);
 const inventory = {
   site: { fleet_domain: 'fleet.example.invalid', fleet_ingest_domain: 'fleet-ingest.example.invalid' },
   hosts: [{ name: 'test-node', status: 'live', ssh: 'test-node', stack: 'system-manager', host_key: 'ssh-ed25519 AAAA' }],
@@ -245,6 +245,28 @@ try {
   assert.equal(rMissingKid.status, 403, 'missing kid JWT must return 403');
   assert.equal(jwksFetched, 0, 'invalid/empty kid must fail closed before fetching JWKS');
   console.log('ok dashboard Access JWT fail-closed (missing header, empty/missing kid, non-GET)');
+
+  // fmtTs 对非法/越界时间戳返回 —，不得抛出 RangeError
+  for (const badTs of [null, undefined, 0, -1, NaN, Infinity, 1e20, 'not-a-number']) {
+    assert.equal(fmtTs(badTs), '—', `fmtTs(${String(badTs)}) must return —`);
+  }
+  console.log('ok fmtTs guards invalid and out-of-range timestamps');
+
+  // /api/report 对未知节点与坏签名返回统一 403 Forbidden（避免节点名枚举）
+  const rUnk = await worker.fetch(new Request('https://FLEET-INGEST.example.invalid/api/report', {
+    method: 'POST',
+    body: JSON.stringify({ host: 'no-such-host' }),
+  }), env);
+  assert.equal(rUnk.status, 403);
+  assert.equal(await rUnk.text(), 'Forbidden');
+
+  const rBadSig = await worker.fetch(new Request('https://fleet-ingest.example.invalid/api/report', {
+    method: 'POST',
+    body: JSON.stringify({ host: 'test-node' }),
+  }), env);
+  assert.equal(rBadSig.status, 403);
+  assert.equal(await rBadSig.text(), 'Forbidden');
+  console.log('ok /api/report returns uniform 403 Forbidden and matches ingest host case-insensitively');
 
   // /api/report 非对象 JSON 请求体（null / [] / "str" / 123）必须返回 400，而不是 500 TypeError
   for (const badBody of ['null', '[]', '"hello"', '123']) {

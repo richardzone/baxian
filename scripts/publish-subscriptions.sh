@@ -138,8 +138,9 @@ jq -e .success >/dev/null <<<"$res" || { echo "上传失败：$(jq -c .errors <<
 echo "Worker ${SCRIPT} 已更新"
 
 # 关闭默认的 *.workers.dev 子域，避免绕过自定义域名上的 WAF / 限流 / 日志策略
-api -X POST "https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/workers/scripts/${SCRIPT}/subdomain" \
-  -H "Content-Type: application/json" --data '{"enabled":false}' >/dev/null || true
+res=$(api -X POST "https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/workers/scripts/${SCRIPT}/subdomain" \
+  -H "Content-Type: application/json" --data '{"enabled":false}' || true)
+jq -e .success >/dev/null 2>&1 <<<"$res" || echo "  （关闭 workers.dev 失败：$(jq -c .errors 2>/dev/null <<<"$res" || printf '%s' "$res")）" >&2
 
 domain_payload=$(jq -n --arg h "$HOSTNAME" --arg s "$SCRIPT" --arg z "$ZONE" \
   '{hostname:$h, service:$s, zone_id:$z, environment:"production"}')

@@ -84,6 +84,20 @@ done
 # ── 每台构建机：构建一次（所有目标）──────────────────────────
 min_avail_mb="${MIN_AVAIL_MB:-100}"
 max_mem_stall="${MAX_MEM_STALL:-50}"
+validate_drv_path() {
+  local p="$1"
+  if [[ ! "$p" =~ ^/nix/store/[A-Za-z0-9._+-]+\.drv$ ]] || [[ "$p" == *".."* ]]; then
+    log "错误：planner 返回了非法的 .drv 路径「${p}」，拒绝转发到构建机"
+    return 1
+  fi
+}
+validate_store_path() {
+  local p="$1"
+  if [[ ! "$p" =~ ^/nix/store/[A-Za-z0-9._+-]+$ ]] || [[ "$p" == *".."* ]]; then
+    log "错误：非法的 Nix store 路径「${p}」，拒绝继续"
+    return 1
+  fi
+}
 build_on() {  # $1 构建机，其余为目标机 → 输出 "host storepath" 行
   local b="$1"; shift
   local h job workdir
@@ -95,11 +109,17 @@ build_on() {  # $1 构建机，其余为目标机 → 输出 "host storepath" �
     workdir="\$HOME/baxian"
   else
     # 求值放在 planner 上：只拿 .drv 路径并把 .drv 闭包转给构建机，构建机只 realise、不求值
-    local drvs
+    local drvs line drv_list="" drv_count=0
     drvs=$(ssh -n "${ssh_opts[@]}" "$planner" "cd ~/baxian && ${nixenv} && for h in $*; do nix eval --raw .#systemConfigs.\$h.drvPath; echo; done") \
       || { log "在 ${planner} 上求值 .drv 失败"; return 1; }
-    [ "$(grep -c '\.drv$' <<<"$drvs")" = "$#" ] || { log "在 ${planner} 上没拿到 $# 个 .drv"; return 1; }
-    drvs=$(tr '\n' ' ' <<<"$drvs")
+    while IFS= read -r line; do
+      [ -n "$line" ] || continue
+      validate_drv_path "$line" || return 1
+      drv_list="${drv_list:+${drv_list} }${line}"
+      drv_count=$((drv_count + 1))
+    done <<<"$drvs"
+    [ "$drv_count" = "$#" ] || { log "在 ${planner} 上没拿到 $# 个合法 .drv（实际 ${drv_count} 个）"; return 1; }
+    drvs="$drv_list"
     log "在 ${planner} 上求值完 $# 台，把 .drv 闭包转给 ${b}"
     ssh -n "${ssh_opts[@]}" "$planner" "${nixenv} && c=\$(nix-store -qR ${drvs}) && [ -n \"\$c\" ] && nix-store --export \$c" \
       | ssh "${ssh_opts[@]}" "$b" "${nixenv} && sudo env PATH=\"\$PATH\" nix-store --import > /dev/null" \
@@ -145,12 +165,18 @@ build_on() {  # $1 构建机，其余为目标机 → 输出 "host storepath" �
     ssh -n "${ssh_opts[@]}" "$b" 'sudo systemctl stop baxian-build-fleet 2>/dev/null' >&2 || true
     return 1
   fi
-  local outs
+  local outs out_line out_count=0
   if [ "$b" = "$planner" ]; then
     outs=$(ssh -n "${ssh_opts[@]}" "$b" 'cat ~/baxian-build-fleet.json' | jq -r '.[].outputs.out')
   else
     outs=$(ssh -n "${ssh_opts[@]}" "$b" 'cat ~/baxian-build-fleet.out')
   fi
+  while IFS= read -r out_line; do
+    [ -n "$out_line" ] || continue
+    validate_store_path "$out_line" || return 1
+    out_count=$((out_count + 1))
+  done <<<"$outs"
+  [ "$out_count" = "$#" ] || { log "${b} 返回的 store 路径数量（${out_count}）与目标数（$#）不一致"; return 1; }
   paste -d' ' <(printf '%s\n' "$@") <(echo "$outs")
 }
 
@@ -178,7 +204,14 @@ preflight_fleet() {
 preflight_fleet
 "$REPO/scripts/deploy.sh" "$planner" --prepare
 
-git ls-files -z --cached | rsync -a --delete --from0 --files-from=- ./ "${planner}:baxian/"
+staging_dir="baxian.staging.$$"
+ssh -n "${ssh_opts[@]}" "$planner" "rm -rf ~/${staging_dir} && mkdir -p ~/${staging_dir}"
+if ! git ls-files -z --cached | rsync -a --from0 --files-from=- --link-dest="../baxian" ./ "${planner}:${staging_dir}/"; then
+  ssh -n "${ssh_opts[@]}" "$planner" "rm -rf ~/${staging_dir}" || true
+  log "同步文件到 ${planner} 失败"
+  exit 1
+fi
+ssh -n "${ssh_opts[@]}" "$planner" "rm -rf ~/baxian.old && { [ ! -e ~/baxian ] || mv ~/baxian ~/baxian.old; } && mv ~/${staging_dir} ~/baxian && rm -rf ~/baxian.old"
 want=$(ssh -n "${ssh_opts[@]}" "$planner" "cd ~/baxian && ${nixenv} && nix eval --json \
   --apply 's: builtins.mapAttrs (n: v: v.outPath) s' .#systemConfigs")
 todo_x86=() todo_arm=()

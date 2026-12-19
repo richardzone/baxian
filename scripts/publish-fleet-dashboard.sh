@@ -169,8 +169,10 @@ res=$(api -X PUT "${API}/workers/scripts/${SCRIPT}/schedules" -H "Content-Type: 
 ok "$res" || { echo "设置 Cron 失败：$(jq -c .errors <<<"$res")" >&2; exit 1; }
 
 for h in "$HOSTNAME" "$INGEST"; do
+  domain_payload=$(jq -n --arg h "$h" --arg s "$SCRIPT" --arg z "$ZONE" \
+    '{hostname:$h, service:$s, zone_id:$z, environment:"production"}')
   res=$(api -X PUT "${API}/workers/domains" -H "Content-Type: application/json" \
-    --data "{\"hostname\":\"${h}\",\"service\":\"${SCRIPT}\",\"zone_id\":\"${ZONE}\",\"environment\":\"production\"}")
+    --data "$domain_payload")
   ok "$res" || { echo "绑定 ${h} 失败：$(jq -c .errors <<<"$res")" >&2; exit 1; }
 done
 unset CF

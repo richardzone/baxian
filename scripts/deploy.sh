@@ -91,6 +91,14 @@ validate_store_path() {
   fi
 }
 
+validate_store_paths() {
+  local line
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    validate_store_path "$line"
+  done <<<"$1"
+}
+
 prepare_host() {
   local h="$1" what="${2:-full}"
   ssh "${ssh_opts[@]}" "$h" "WHAT=${what} MIN=${min_mem_swap_mb} LOW=${low_mem_mb} bash -s" <<'REMOTE' 2>&1 | sed "s/^/  [${h}] /" >&2
@@ -108,6 +116,36 @@ install_pkg() {
     return 1
   fi
 }
+
+# 1 GB 级低内存 VPS 先补齐 swap 再跑 dnf/Nix，避免包管理器或构建期 OOM；
+# 用 dd 写满零块（而非 fallocate），兼容 XFS（Oracle Linux/RHEL/Rocky 默认根分区）和 Btrfs。
+mem=$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)
+swap=$(awk '/SwapTotal/{print int($2/1024)}' /proc/meminfo)
+if [ "$WHAT" != nix-only ] && [ $((mem + swap)) -lt "$MIN" ]; then
+  if [ -e /swapfile ]; then
+    echo "内存 ${mem}M + swap ${swap}M 不到 ${MIN}M，但 /swapfile 已存在，不动它，请人工检查"
+  else
+    gb=$(( (MIN - mem - swap + 1023) / 1024 ))
+    echo "内存 ${mem}M + swap ${swap}M 不到 ${MIN}M，新建 ${gb}G /swapfile"
+    if ! {
+      sudo truncate -s 0 /swapfile
+      if command -v chattr >/dev/null 2>&1; then sudo chattr +C /swapfile 2>/dev/null || true; fi
+      sudo dd if=/dev/zero of=/swapfile bs=1M count=$((gb * 1024)) status=none
+      sudo chmod 600 /swapfile
+      if command -v chcon >/dev/null 2>&1; then sudo chcon -t swapfile_t /swapfile 2>/dev/null || true; fi
+      sudo mkswap /swapfile >/dev/null
+      sudo swapon /swapfile
+    }; then
+      sudo rm -f /swapfile 2>/dev/null || true
+      echo "错误：创建或启用 /swapfile 失败，已清理残余文件" >&2
+      exit 1
+    fi
+    grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
+    echo 'vm.swappiness = 10' | sudo tee /etc/sysctl.d/99-baxian-swap.conf >/dev/null
+    sudo sysctl -q -p /etc/sysctl.d/99-baxian-swap.conf
+  fi
+fi
+
 for tool in curl rsync; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     echo "缺少 ${tool}，自动安装中…"
@@ -154,26 +192,6 @@ if command -v getenforce >/dev/null && [ "$(getenforce)" = Enforcing ]; then
   fi
 fi
 [ "$WHAT" = nix-only ] && exit 0
-
-mem=$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)
-swap=$(awk '/SwapTotal/{print int($2/1024)}' /proc/meminfo)
-if [ $((mem + swap)) -lt "$MIN" ]; then
-  if [ -e /swapfile ]; then
-    echo "内存 ${mem}M + swap ${swap}M 不到 ${MIN}M，但 /swapfile 已存在，不动它，请人工检查"
-  else
-    gb=$(( (MIN - mem - swap + 1023) / 1024 ))
-    echo "内存 ${mem}M + swap ${swap}M 不到 ${MIN}M，新建 ${gb}G /swapfile"
-    sudo fallocate -l "${gb}G" /swapfile 2>/dev/null \
-      || sudo dd if=/dev/zero of=/swapfile bs=1M count=$((gb * 1024)) status=none
-    sudo chmod 600 /swapfile
-    if command -v chcon >/dev/null; then sudo chcon -t swapfile_t /swapfile 2>/dev/null || true; fi
-    sudo mkswap /swapfile >/dev/null
-    sudo swapon /swapfile
-    grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
-    echo 'vm.swappiness = 10' | sudo tee /etc/sysctl.d/99-baxian-swap.conf >/dev/null
-    sudo sysctl -q -p /etc/sysctl.d/99-baxian-swap.conf
-  fi
-fi
 
 conf=/etc/nix/nix.custom.conf
 if [ "$mem" -lt "$LOW" ] && ! sudo grep -qs '^max-jobs' "$conf"; then
@@ -260,7 +278,14 @@ start_build() {
   prepare_host "$builder"
 
   log "同步 git 跟踪的文件到 ${builder}:${remote_dir}/"
-  git ls-files -z --cached | rsync -a --delete --from0 --files-from=- ./ "${builder}:${remote_dir}/"
+  local staging="${remote_dir}.staging.$$"
+  rsh "rm -rf ~/${staging} && mkdir -p ~/${staging}"
+  if ! git ls-files -z --cached | rsync -a --from0 --files-from=- --link-dest="../${remote_dir}" ./ "${builder}:${staging}/"; then
+    rsh "rm -rf ~/${staging}" || true
+    log "同步文件到 ${builder} 失败"
+    exit 1
+  fi
+  rsh "rm -rf ~/${remote_dir}.old && { [ ! -e ~/${remote_dir} ] || mv ~/${remote_dir} ~/${remote_dir}.old; } && mv ~/${staging} ~/${remote_dir} && rm -rf ~/${remote_dir}.old"
 
   log "在 ${builder} 上启动构建 ${host}（systemd unit ${unit}）"
   rsh "rm -f ~/${state}.out ~/${state}.log
@@ -278,15 +303,18 @@ copy_closure() {
   validate_store_path "$out"
   prepare_host "$host" nix-only
   paths=$(rsh "${nixenv}; nix-store -qR '${out}'")
+  validate_store_paths "$paths"
+  [ -n "$paths" ] || { log "${builder} 返回空的闭包列表"; return 1; }
   for attempt in 1 2 3 4 5 6; do
-    if ! missing=$(ssh "${ssh_opts[@]}" "$host" \
-          "${nixenv}; xargs nix-store --check-validity --print-invalid 2>/dev/null || true" <<<"$paths"); then
+    if ! missing=$(printf '%s\n' "$paths" | tr '\n' '\0' | ssh "${ssh_opts[@]}" "$host" \
+          "${nixenv}; xargs -0 -r nix-store --check-validity --print-invalid 2>/dev/null || true"); then
       log "连不上 ${host}，30s 后重试"; sleep 30; continue
     fi
+    validate_store_paths "$missing"
     n=$(grep -c . <<<"$missing" || true)
     if [ "$n" = 0 ]; then log "${host} 上闭包已完整"; return 0; fi
     log "拷贝 ${n} 个路径：${builder} → 本机 → ${host}（第 ${attempt} 轮）"
-    if ssh "${ssh_opts[@]}" "$builder" "${nixenv}; xargs nix-store --export" <<<"$missing" \
+    if printf '%s\n' "$missing" | tr '\n' '\0' | ssh "${ssh_opts[@]}" "$builder" "${nixenv}; xargs -0 -r nix-store --export" \
          | ssh "${ssh_opts[@]}" "$host" "${nixenv}; sudo \$(command -v nix-store) --import >/dev/null"; then
       continue
     fi

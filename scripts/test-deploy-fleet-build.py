@@ -16,13 +16,9 @@ BASH = "/bin/bash" if Path("/bin/bash").exists() else "bash"
 
 def build_on_source():
     s = SRC.read_text(encoding="utf-8")
-    start = s.index("build_on() {")
-    end = s.index("\n}\n", start) + 3
-    pre = ""
-    for line in s[:start].splitlines():
-        if line.startswith(("min_avail_mb=", "max_mem_stall=")):
-            pre += line + "\n"
-    return pre + s[start:end]
+    start = s.index("min_avail_mb=")
+    end = s.index("\n}\n", s.index("build_on() {")) + 3
+    return s[start:end]
 
 
 FAKE_SSH = r'''#!/bin/bash
@@ -30,7 +26,12 @@ args=(); while [ $# -gt 0 ]; do case "$1" in -n) shift ;; -o) shift 2 ;; *) args
 host="${args[0]}"; cmd="${args[*]:1}"
 echo "$host :: $cmd" >> "$T/calls"
 case "$cmd" in
-  *drvPath*) for h in $HOSTS; do echo "/nix/store/aaaa-system-manager-$h.drv"; done ;;
+  *drvPath*)
+    if [ -n "${BAD_DRV:-}" ]; then
+      printf '%s\n' "$BAD_DRV"
+    else
+      for h in $HOSTS; do echo "/nix/store/aaaa-system-manager-$h.drv"; done
+    fi ;;
   *"nix-store --export"*) echo "EXPORT-BYTES" ;;
   *"nix-store --import"*) cat > "$T/imported" ;;
   *systemd-run*) printf '%s' "$cmd" > "$T/job" ;;
@@ -47,7 +48,7 @@ exit 0
 '''
 
 
-def run(builder, hosts, poll_script, planner="arm-big"):
+def run(builder, hosts, poll_script, planner="arm-big", extra_env=None):
     with tempfile.TemporaryDirectory() as tmp:
         t = Path(tmp)
         (t / "bin").mkdir()
@@ -70,6 +71,8 @@ sleep() {{ :; }}
 build_on {builder} {' '.join(hosts)}
 """
         env = dict(os.environ, PATH=f"{t}/bin:" + os.environ["PATH"], T=str(t), HOSTS=" ".join(hosts))
+        if extra_env:
+            env.update(extra_env)
         r = subprocess.run([BASH, "-c", body], env=env, capture_output=True, text=True, timeout=60)
         read = lambda n: (t / n).read_text() if (t / n).exists() else ""
         return r.returncode, r.stdout, r.stderr, read("calls"), read("job"), read("imported"), read("events")
@@ -150,6 +153,23 @@ class BuildOn(unittest.TestCase):
         self.assertIn("/proc/pressure/memory", calls)
         self.assertIn("avg60", calls)
         self.assertNotIn("avg10", calls)
+
+    def test_rejects_malicious_drv_path_from_planner(self):
+        for bad in (
+            "/nix/store/aaaa'; id #.drv",
+            "/nix/store/aaaa$(id).drv",
+            "/nix/store/../evil.drv",
+            "--option sandbox false /nix/store/a.drv",
+        ):
+            with self.subTest(bad=bad):
+                rc, _, err, calls, job, imported, _ = run(
+                    "x86-builder", ["micro1"], ["0"], extra_env={"BAD_DRV": bad}
+                )
+                self.assertNotEqual(rc, 0)
+                self.assertIn("非法的 .drv 路径", err)
+                self.assertEqual(job, "")
+                self.assertEqual(imported, "")
+                self.assertNotIn("x86-builder :: ", calls)
 
 
 if __name__ == "__main__":

@@ -129,7 +129,7 @@ class AddHostTests(unittest.TestCase):
 
     def test_init_rejects_invalid_domain(self):
         init_sh = ROOT / "scripts/init.sh"
-        for bad_domain in ("https://myproxy.invalid", "http://myproxy.invalid", "my proxy.invalid", "myproxy.invalid/path"):
+        for bad_domain in ("example.com", "example.invalid", "https://myproxy.invalid", "http://myproxy.invalid", "my proxy.invalid", "myproxy.invalid/path"):
             with self.subTest(domain=bad_domain):
                 p = subprocess.run(
                     [BASH, str(init_sh), "--domain", bad_domain, "--email", "ops@myproxy.invalid", "--user", "alice", "--non-interactive"],
@@ -137,6 +137,15 @@ class AddHostTests(unittest.TestCase):
                 )
                 self.assertNotEqual(p.returncode, 0)
                 self.assertIn("根域名", p.stderr)
+
+        for bad_email in ("not-an-email", "ops @myproxy.invalid", "ops#comment@myproxy.invalid"):
+            with self.subTest(email=bad_email):
+                p = subprocess.run(
+                    [BASH, str(init_sh), "--domain", "myproxy.invalid", "--email", bad_email, "--user", "alice", "--non-interactive"],
+                    capture_output=True, text=True, timeout=15,
+                )
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn("邮箱", p.stderr)
 
     def test_ed25519_rejects_non_canonical_and_low_order_points(self):
         ssh_ed25519_to_age, _ = load_embedded_converter()

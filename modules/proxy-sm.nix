@@ -201,7 +201,7 @@ let
   hostPorts = {
     tcp = map toString fw.tcp;
     udp = map toString fw.udp
-      ++ map (r: "${toString r.from}-${toString r.to}") fw.udpRanges;
+      ++ map (r: if r.from == r.to then toString r.from else "${toString r.from}-${toString r.to}") fw.udpRanges;
   };
 
   egressGuard = pkgs.writeShellApplication {
@@ -217,6 +217,7 @@ let
   };
 
   hostFirewallOpen = pkgs.writeShellScriptBin "baxian-host-firewall-open" ''
+    export LC_ALL=C
     tcp="${lib.concatStringsSep " " hostPorts.tcp}"
     udp="${lib.concatStringsSep " " hostPorts.udp}"
 
@@ -232,14 +233,19 @@ let
 
     ufw_bin=/usr/sbin/ufw; [ -x "$ufw_bin" ] || ufw_bin=$(command -v ufw 2>/dev/null || true)
     if [ -n "$ufw_bin" ] && "$ufw_bin" status 2>/dev/null | ${pkgs.gnugrep}/bin/grep -qi '^Status: active'; then
+      ufw_rc=0
       for p in $tcp; do
-        "$ufw_bin" allow "$p/tcp" >/dev/null 2>&1 || true
+        "$ufw_bin" allow "$p/tcp" >/dev/null || ufw_rc=1
       done
       for p in $udp; do
         p=''${p/-/:}
-        "$ufw_bin" allow "$p/udp" >/dev/null 2>&1 || true
+        "$ufw_bin" allow "$p/udp" >/dev/null || ufw_rc=1
       done
-      echo "ufw 已放行 tcp: $tcp  udp: $udp"
+      if [ "$ufw_rc" = 0 ]; then
+        echo "ufw 已放行 tcp: $tcp  udp: $udp"
+      else
+        echo "警告：部分 ufw 规则放行失败，请人工检查 ufw status（tcp: $tcp  udp: $udp）" >&2
+      fi
     fi
 
     for ipt in /usr/sbin/iptables /usr/sbin/ip6tables; do

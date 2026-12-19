@@ -217,5 +217,38 @@ class SameOutSkip(unittest.TestCase):
         self.assertNotEqual(run_skip(), 0)
 
 
+class DeployHardening(unittest.TestCase):
+    def test_validate_store_paths_rejects_option_injection(self):
+        text = DEPLOY.read_text(encoding="utf-8")
+        mv = re.search(r"^validate_store_path\(\) \{\n.*?^\}\n\nvalidate_store_paths\(\) \{\n.*?^\}\n", text, re.S | re.M)
+        self.assertIsNotNone(mv)
+        for bad in (
+            "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-ok\n--option\nsandbox\nfalse",
+            "/nix/store/bad'quote",
+            "/nix/store/../escape",
+        ):
+            with self.subTest(bad=bad):
+                script = "set -euo pipefail\nlog() { printf '%s\\n' \"$*\" >&2; }\n" + mv.group(0) + 'validate_store_paths "$PATHS"\n'
+                r = subprocess.run([BASH, "-c", script], env=dict(os.environ, PATHS=bad), capture_output=True, text=True)
+                self.assertNotEqual(r.returncode, 0)
+
+    def test_prepare_host_uses_dd_not_fallocate_and_swap_before_dnf(self):
+        text = DEPLOY.read_text(encoding="utf-8")
+        m = re.search(r"^prepare_host\(\) \{\n.*?^REMOTE\n", text, re.S | re.M)
+        self.assertIsNotNone(m)
+        body = m.group(0)
+        code_lines = "\n".join(ln for ln in body.splitlines() if not ln.lstrip().startswith("#"))
+        self.assertNotIn("fallocate", code_lines)
+        self.assertIn("dd if=/dev/zero of=/swapfile", code_lines)
+        self.assertIn("rm -f /swapfile", code_lines)
+        self.assertLess(code_lines.index("/swapfile"), code_lines.index("selinux-policy-targeted"))
+
+    def test_rsync_uses_staging_swap_not_ineffective_delete_with_files_from(self):
+        for rel in ("scripts/deploy.sh", "scripts/deploy-fleet.sh"):
+            src = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertNotIn("--delete --from0 --files-from=-", src, rel)
+            self.assertIn("--link-dest=", src, rel)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

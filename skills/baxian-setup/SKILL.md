@@ -67,16 +67,16 @@ description: 面向零 Nix / system-manager / sops 经验同事的交互式向�
 
 ### Phase 3：接入第一台 VPS（门禁 4 前置确认 → AI 执行 `add-host.sh`）
 
-1. 先检查 SSH 连通性（首次连接时如 `known_hosts` 还没有该 IP 指纹，请让用户自己手工运行一次 `ssh -i <私钥> <user@ip>` 核对指纹并确认免密 `sudo -n true` 可用）。
+1. 先检查 SSH 连通性（首次连接时如 `known_hosts` 还没有该 IP 指纹，请让用户自己手工运行一次 `ssh [-p <端口>] -i <私钥> <user@ip>` 核对指纹并确认免密 `sudo -n true` 可用）。
 2. **向用户说明即将对目标机做的事并请求确认**：
    - 在本机 `~/.ssh/config` 写入节点别名；
    - 在目标 VPS 上安装 Nix（Determinate 安装器，不擦盘、不动系统现有数据）；
    - 读取节点 SSH host 公钥派生它的 `age` 公钥，更新 `.sops.yaml` 和加密文件；
    - 向 `auth.acme-dns.io` 注册该节点专属的 `acme-dns` 账号（用于 Hysteria2 证书签发，节点无需云商全局 DNS token）；
    - 生成 `secrets/hosts/<host>.sops.yaml`（仅 admin 和该节点可解）与 `hosts-sm/<host>.nix`（默认关闭 `stats.enable` 以走预编译缓存）。
-3. 拿到确认后运行：
+3. 拿到确认后运行（非 22 端口加上 `--port <端口>`）：
    ```bash
-   ./scripts/add-host.sh '<host>' --ssh '<user@ip>' --key '<私钥路径>' --tag '<展示名>'
+   ./scripts/add-host.sh '<host>' --ssh '<user@ip>' [--port '<端口>'] --key '<私钥路径>' --tag '<展示名>'
    ```
 4. 从脚本日志中提取需要配置的 `_acme-challenge.<域名>` CNAME 目标（`<subdomain>.auth.acme-dns.io`）。
 

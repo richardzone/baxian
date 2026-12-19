@@ -130,7 +130,7 @@ async function handleReport(request, env) {
     return text("bad json", 400);
   }
   const host = (INVENTORY.hosts || []).find((h) => h.name === payload.host);
-  if (!host || !host.host_key) return text("unknown host", 403);
+  if (!host || !host.host_key) return text("Forbidden", 403);
   let ok = false;
   try {
     ok = await verifySshsig(sig, body, host.host_key);
@@ -139,7 +139,7 @@ async function handleReport(request, env) {
   }
   if (!ok) {
     await recordReject(env.DB, host.name, "签名和 fleet.yaml 里的 host_key 对不上");
-    return text("bad signature", 403);
+    return text("Forbidden", 403);
   }
 
   const now = Math.floor(Date.now() / 1000);
@@ -221,8 +221,8 @@ async function runAlerts(env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const ingestHost = env.INGEST_HOST || INVENTORY.site?.fleet_ingest_domain || "";
-    if (ingestHost && url.hostname === ingestHost) {
+    const ingestHost = (env.INGEST_HOST || INVENTORY.site?.fleet_ingest_domain || "").toLowerCase();
+    if (ingestHost && url.hostname.toLowerCase() === ingestHost) {
       return url.pathname === "/api/report" ? handleReport(request, env) : text("Not Found", 404);
     }
 
