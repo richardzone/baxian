@@ -207,6 +207,31 @@ exit 0
             self.assertNotIn("ufw 已放行", r_fail.stdout)
             self.assertIn("放行失败", r_fail.stderr)
 
+    def test_builtin_skills_autodiscovery_and_links(self):
+        expected = {"baxian-setup", "baxian-users", "baxian-ops", "baxian-cloudflare"}
+        skills_dir = ROOT / "skills"
+        found = {p.name for p in skills_dir.iterdir() if p.is_dir() and (p / "SKILL.md").is_file()}
+        self.assertEqual(found, expected)
+        for name in sorted(expected):
+            skill_md = skills_dir / name / "SKILL.md"
+            text = skill_md.read_text(encoding="utf-8")
+            self.assertRegex(text, rf"^---\nname:\s*{re.escape(name)}\ndescription:\s*.+\n---")
+            for auto_dir in (ROOT / ".agents/skills", ROOT / ".claude/skills"):
+                link = auto_dir / name
+                self.assertTrue(link.is_symlink(), f"缺少自动发现软链: {link}")
+                self.assertEqual(os.readlink(link), f"../../skills/{name}")
+                self.assertTrue((link / "SKILL.md").is_file(), f"软链指向无效: {link}")
+        # 校验 README / AGENTS / skills 下所有相对 Markdown 链接有效
+        md_files = [ROOT / "README.md", ROOT / "AGENTS.md"] + sorted(skills_dir.rglob("*.md"))
+        for md in md_files:
+            content = md.read_text(encoding="utf-8")
+            for m in re.finditer(r"\[[^\]]+\]\(([^)]+)\)", content):
+                target = m.group(1).split("#", 1)[0].strip()
+                if not target or target.startswith(("http://", "https://", "mailto:")):
+                    continue
+                resolved = (md.parent / target).resolve()
+                self.assertTrue(resolved.exists(), f"{md.relative_to(ROOT)} 存在断链: {target}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

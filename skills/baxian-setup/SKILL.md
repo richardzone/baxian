@@ -147,7 +147,7 @@ description: 面向零 Nix / system-manager / sops 经验同事的交互式向�
 
 ### Phase 7：按需进阶（单节点用户可跳过，直接用就好）
 
-单节点到这里就已经全部完成、可以正常使用了。只用一两句话告诉用户以后有需要时还能随时做这些事，不要主动展开：
-1. **给家人/朋友开独立账号**：改 `modules/users.nix` + `./scripts/keygen.sh --user <名>`（每人独立凭据、可随时单独撤销）。
-2. **以后加第 2+ 台节点**：重复 `add-host.sh` → 配 DNS/防火墙 → `deploy-fleet.sh --all`（自带金丝雀保护）。
-3. **开启 Cloudflare 自动订阅链接或状态监控面板**：见 [references/cloudflare-extensions.md](references/cloudflare-extensions.md)。
+单节点到这里就已经全部完成、可以正常使用了。只用一两句话告诉用户以后有需要时直接喊对应的 Skill 即可，不要主动展开：
+1. **给家人/朋友开独立账号或重导出客户端配置** → 调用 `baxian-users` skill。
+2. **排障、服务器打安全补丁、加第 2+ 台节点或回滚** → 调用 `baxian-ops` skill。
+3. **开启 Cloudflare 自动订阅链接或状态监控面板** → 调用 `baxian-cloudflare` skill。

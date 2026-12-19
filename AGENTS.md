@@ -1,7 +1,14 @@
 # AGENTS.md —— 给在本仓库协作的 AI Agent
 
 本仓库是基于 `baxian-starter` 的个人自建代理节点仓库：用 Nix `system-manager` 在现有 Linux VPS 上声明式管理 `sing-box`（VLESS+REALITY + Hysteria2 端口跳跃），用 `sops + age` 按主机隔离加密密钥。
-请全程使用简体中文与用户沟通；如果用户在做首次初始化或接入新节点，先阅读 [skills/baxian-setup/SKILL.md](skills/baxian-setup/SKILL.md)。
+请全程使用简体中文与用户沟通，**默认按单节点、纯本地 git 工作流推进**（不要求用户建远程私有仓库）。按用户意图优先调用内置 Skills（已通过 `.agents/skills/` 与 `.claude/skills/` 自动发现）：
+
+| 用户意图 | 优先调用的 Skill |
+|---|---|
+| 首次初始化、从零搭节点、接入第一台 VPS | [skills/baxian-setup/SKILL.md](skills/baxian-setup/SKILL.md) |
+| 给亲友开账号、临时过期账号、停用/撤销、导出客户端配置、查流量/审计 | [skills/baxian-users/SKILL.md](skills/baxian-users/SKILL.md) |
+| 排障/连不上、冒烟测试、打系统补丁、重装 `--rekey`、回滚、加第 2+ 台节点 | [skills/baxian-ops/SKILL.md](skills/baxian-ops/SKILL.md) |
+| 开启 Cloudflare 自动订阅链接、Fleet 状态监控面板、离线邮件告警 | [skills/baxian-cloudflare/SKILL.md](skills/baxian-cloudflare/SKILL.md) |
 
 ---
 

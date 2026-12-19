@@ -3,21 +3,34 @@
 一套开箱即用的单节点自建代理模板：**只需 1 台海外 Linux VPS + 1 个域名，用 Nix `system-manager` 声明式部署 `sing-box`（VLESS+REALITY + Hysteria2 端口跳跃），不动系统盘、零明文密钥入库。** 绝大多数人用单节点就足够；以后想加更多节点，或开启 Cloudflare 订阅链接与监控仪表盘，也都可以按需平滑扩展。
 
 > **没用过 Nix / system-manager / sops？完全没关系。**
-> 直接把本仓库 `git clone` 到本地，用 Claude Code / Codex / Antigravity 打开这个目录，复制下面这段话发给它，AI 会全程一步步带你把节点跑通——**全程本地操作，不需要额外建私有 Git 仓库**。
+> **一句话就能开跑**：不用先建私有 Git 仓库，甚至不用手动 clone——直接把下面那句 Prompt 发给 Claude Code / Codex / Antigravity，AI 会自动拉取本仓库并调用内置 Skills 一步步带你把单节点跑通。
 
 ---
 
-## 30 秒起步（AI 一键搭建 Prompt）
+## 一句话直接开跑（AI 一键搭建 Prompt）
 
-把下面这段话直接复制发给你的 AI 助手（Claude Code / Codex / Antigravity）：
+### 方式 A：还没 clone 仓库，直接把这句话发给 AI（最省事）
+
+把 `<本仓库地址>` 换成仓库 URL 后，直接复制发给 Claude Code / Codex / Antigravity：
 
 ```text
-请先阅读本仓库的 AGENTS.md 和 skills/baxian-setup/SKILL.md，按里面的步骤一步步帮我搭建一台自建代理节点。
-我之前没用过 Nix、system-manager 和 sops，请用通俗的中文沟通：
-1. 你先检查我本机的环境与仓库状态，然后只问我最少的必填信息（默认按单节点搭建，不要提前问多节点或 Cloudflare 扩展）；
-2. 能自动跑的本地命令你直接帮我跑，但遇到需要我备份密钥、配 DNS、开云安全组或部署到服务器时，务必停下来讲清操作步骤并等我确认；
-3. 严禁在对话里打印任何私钥、明文密码、客户端配置内容或带 token 的订阅链接。
+帮我用 <本仓库地址> 搭建一台属于我自己的代理节点：
+1. 先把它 git clone 到本地一个新目录（顺手执行 git remote remove origin，纯本地使用，不需要建远程仓库），然后读取仓库里的 AGENTS.md 并调用 baxian-setup skill；
+2. 默认按单节点流程一步步带我完成，只问我最少的必填信息，不要提前问多节点或 Cloudflare 扩展；
+3. 遇到需要我备份密钥、配 DNS、开云安全组或写入/部署到服务器时，务必停下来讲清操作步骤并等我确认；
+4. 严禁在对话里打印任何私钥、明文密码、客户端配置内容或带 token 的订阅链接。
 ```
+
+### 方式 B：已经 clone 并打开了本仓库目录
+
+仓库已按标准路径内置 4 个自动发现的 Skills（`.claude/skills/` 供 Claude Code 自动加载，`.agents/skills/` 供 Codex / Antigravity / Cursor 自动加载），打开目录后直接输入 `/baxian-setup` 或发一句话即可：
+
+| Skill | 直接怎么喊（示例） | 做什么 |
+|---|---|---|
+| [`baxian-setup`](skills/baxian-setup/SKILL.md) | `/baxian-setup` 或「帮我搭一台代理节点」 | **首次从零搭建**（初始化 → 接入 VPS → DNS/防火墙 → 部署 → 冒烟测试 → 生成客户端配置） |
+| [`baxian-users`](skills/baxian-users/SKILL.md) | `/baxian-users` 或「给朋友开个临时账号 / 导出配置」 | **用户与客户端管理**（新增/设到期日/停用/撤销用户、导出 Clash / sing-box / 链接、查流量/审计） |
+| [`baxian-ops`](skills/baxian-ops/SKILL.md) | `/baxian-ops` 或「连不上帮我排查 / 打补丁 / 加节点」 | **排障与日常运维**（冒烟测试、连不上排查、安全补丁、重装 `--rekey`、回滚、加第 2+ 台节点） |
+| [`baxian-cloudflare`](skills/baxian-cloudflare/SKILL.md) | `/baxian-cloudflare` 或「开启 Cloudflare 订阅链接」 | **可选云扩展**（Cloudflare Worker 自动订阅链接、Zero Trust 保护的状态监控面板、离线邮件告警） |
 
 ---
 
@@ -137,7 +150,8 @@ scripts/
   audit-log.py / traffic-report.py  访问审计与按用户流量报表（均读取 fleet.yaml SSH 配置）
   check-sanitized.py           安全脱敏与未加密密钥扫描
   check-all.sh                 一键离线总检（脱敏 + 语法 + shellcheck + 全部 Python/Node 单测）
-skills/baxian-setup/           面向新手的 AI 一键搭建 Skill 与参考手册
+skills/                        内置 4 个 AI Skills（baxian-setup / baxian-users / baxian-ops / baxian-cloudflare）
+.agents/skills/ & .claude/skills/  自动发现软链（供 Antigravity / Codex / Claude Code 打开即用）
 docs/runbook.md                日常运维、扩缩容、回滚、补丁与排障手册
 ```
 
