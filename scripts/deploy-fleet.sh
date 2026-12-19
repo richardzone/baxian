@@ -165,7 +165,7 @@ build_on() {  # $1 构建机，其余为目标机 → 输出 "host storepath" �
     ssh -n "${ssh_opts[@]}" "$b" 'sudo systemctl stop baxian-build-fleet 2>/dev/null' >&2 || true
     return 1
   fi
-  local outs out_line out_count=0
+  local outs out_line outs_clean="" out_count=0
   if [ "$b" = "$planner" ]; then
     outs=$(ssh -n "${ssh_opts[@]}" "$b" 'cat ~/baxian-build-fleet.json' | jq -r '.[].outputs.out')
   else
@@ -174,10 +174,11 @@ build_on() {  # $1 构建机，其余为目标机 → 输出 "host storepath" �
   while IFS= read -r out_line; do
     [ -n "$out_line" ] || continue
     validate_store_path "$out_line" || return 1
+    outs_clean="${outs_clean:+${outs_clean}$'\n'}${out_line}"
     out_count=$((out_count + 1))
   done <<<"$outs"
   [ "$out_count" = "$#" ] || { log "${b} 返回的 store 路径数量（${out_count}）与目标数（$#）不一致"; return 1; }
-  paste -d' ' <(printf '%s\n' "$@") <(echo "$outs")
+  paste -d' ' <(printf '%s\n' "$@") <(printf '%s\n' "$outs_clean")
 }
 
 # ── 计划：先做本地安全前置校验并准备 planner（防 1 GB 机无 swap 求值 OOM），再统一求值 ────
@@ -211,7 +212,7 @@ if ! git ls-files -z --cached | rsync -a --from0 --files-from=- --link-dest="../
   log "同步文件到 ${planner} 失败"
   exit 1
 fi
-ssh -n "${ssh_opts[@]}" "$planner" "rm -rf ~/baxian.old && { [ ! -e ~/baxian ] || mv ~/baxian ~/baxian.old; } && mv ~/${staging_dir} ~/baxian && rm -rf ~/baxian.old"
+ssh -n "${ssh_opts[@]}" "$planner" "rm -rf ~/baxian.old && { [ ! -e ~/baxian ] && [ ! -L ~/baxian ] || mv ~/baxian ~/baxian.old; } && mv ~/${staging_dir} ~/baxian && rm -rf ~/baxian.old"
 want=$(ssh -n "${ssh_opts[@]}" "$planner" "cd ~/baxian && ${nixenv} && nix eval --json \
   --apply 's: builtins.mapAttrs (n: v: v.outPath) s' .#systemConfigs")
 todo_x86=() todo_arm=()

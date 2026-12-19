@@ -128,13 +128,13 @@ if [ "$WHAT" != nix-only ] && [ $((mem + swap)) -lt "$MIN" ]; then
     gb=$(( (MIN - mem - swap + 1023) / 1024 ))
     echo "内存 ${mem}M + swap ${swap}M 不到 ${MIN}M，新建 ${gb}G /swapfile"
     if ! {
-      sudo truncate -s 0 /swapfile
-      if command -v chattr >/dev/null 2>&1; then sudo chattr +C /swapfile 2>/dev/null || true; fi
-      sudo dd if=/dev/zero of=/swapfile bs=1M count=$((gb * 1024)) status=none
-      sudo chmod 600 /swapfile
-      if command -v chcon >/dev/null 2>&1; then sudo chcon -t swapfile_t /swapfile 2>/dev/null || true; fi
-      sudo mkswap /swapfile >/dev/null
-      sudo swapon /swapfile
+      sudo truncate -s 0 /swapfile \
+        && { ! command -v chattr >/dev/null 2>&1 || sudo chattr +C /swapfile 2>/dev/null || true; } \
+        && sudo dd if=/dev/zero of=/swapfile bs=1M count=$((gb * 1024)) status=none \
+        && sudo chmod 600 /swapfile \
+        && { ! command -v chcon >/dev/null 2>&1 || sudo chcon -t swapfile_t /swapfile 2>/dev/null || true; } \
+        && sudo mkswap /swapfile >/dev/null \
+        && sudo swapon /swapfile
     }; then
       sudo rm -f /swapfile 2>/dev/null || true
       echo "错误：创建或启用 /swapfile 失败，已清理残余文件" >&2
@@ -285,7 +285,7 @@ start_build() {
     log "同步文件到 ${builder} 失败"
     exit 1
   fi
-  rsh "rm -rf ~/${remote_dir}.old && { [ ! -e ~/${remote_dir} ] || mv ~/${remote_dir} ~/${remote_dir}.old; } && mv ~/${staging} ~/${remote_dir} && rm -rf ~/${remote_dir}.old"
+  rsh "rm -rf ~/${remote_dir}.old && { [ ! -e ~/${remote_dir} ] && [ ! -L ~/${remote_dir} ] || mv ~/${remote_dir} ~/${remote_dir}.old; } && mv ~/${staging} ~/${remote_dir} && rm -rf ~/${remote_dir}.old"
 
   log "在 ${builder} 上启动构建 ${host}（systemd unit ${unit}）"
   rsh "rm -f ~/${state}.out ~/${state}.log

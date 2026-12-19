@@ -243,6 +243,33 @@ class DeployHardening(unittest.TestCase):
         self.assertIn("rm -f /swapfile", code_lines)
         self.assertLess(code_lines.index("/swapfile"), code_lines.index("selinux-policy-targeted"))
 
+        # 实测执行回滚逻辑：dd 失败时（即便后续 mkswap/swapon 返回 0），必须短路回滚并删除 /swapfile
+        swap_block = re.search(r"    if ! \{.*?    fi\n", body, re.S)
+        self.assertIsNotNone(swap_block)
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            swapfile = t / "swapfile"
+            logf = t / "calls"
+            snippet = (
+                "set -euo pipefail\n"
+                "gb=1\n"
+                f'sudo() {{ echo "$*" >> "{logf}"; '
+                'case "$1" in '
+                f'truncate) : > "{swapfile}" ;; '
+                'dd) return 1 ;; '
+                f'rm) rm -f "{swapfile}" ;; '
+                '*) return 0 ;; '
+                'esac; }\n'
+                + swap_block.group(0).replace("/swapfile", str(swapfile))
+            )
+            r = subprocess.run([BASH, "-c", snippet], capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertFalse(swapfile.exists(), "dd 失败后必须删除残余 swapfile")
+            calls = logf.read_text(encoding="utf-8")
+            self.assertNotIn("mkswap", calls)
+            self.assertNotIn("swapon", calls)
+            self.assertIn("rm -f", calls)
+
     def test_rsync_uses_staging_swap_not_ineffective_delete_with_files_from(self):
         for rel in ("scripts/deploy.sh", "scripts/deploy-fleet.sh"):
             src = (ROOT / rel).read_text(encoding="utf-8")
