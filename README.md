@@ -1,15 +1,22 @@
 # baxian-starter
 
-一套开箱即用的单节点自建代理模板：**只需 1 台海外 Linux VPS + 1 个域名，用 Nix `system-manager` 声明式部署 `sing-box`（VLESS+REALITY + Hysteria2 端口跳跃），不动系统盘、零明文密钥入库。** 绝大多数人用单节点就足够；以后想加更多节点，或开启 Cloudflare 订阅链接与监控仪表盘，也都可以按需平滑扩展。
+[中文](#中文) | [English](#english)
+
+> **Declarative, single-node-first `sing-box` proxy template (`VLESS+REALITY` + `Hysteria2` port hopping) powered by Nix `system-manager` and per-host `sops + age` encryption — one prompt to set up with Claude Code, Codex, or Antigravity, zero plaintext secrets committed, and smooth scaling to multi-node fleets + optional Cloudflare extensions.**
+>
+> **开箱即用的单节点自建代理模板：只需 1 台海外 Linux VPS + 1 个域名，用 Nix `system-manager` 声明式部署 `sing-box`（VLESS+REALITY + Hysteria2 端口跳跃），不动系统盘、零明文密钥入库；一句话交给 AI 全程带跑，后续按需平滑扩展多节点与 Cloudflare 订阅/监控。**
+
+---
+
+<a id="中文"></a>
+## 中文
 
 > **没用过 Nix / system-manager / sops？完全没关系。**
 > **一句话就能开跑**：不用先建私有 Git 仓库，甚至不用手动 clone——直接把下面那句 Prompt 发给 Claude Code / Codex / Antigravity，AI 会自动拉取本仓库并调用内置 Skills 一步步带你把单节点跑通。
 
----
+### 一句话直接开跑（AI 一键搭建 Prompt）
 
-## 一句话直接开跑（AI 一键搭建 Prompt）
-
-### 方式 A：还没 clone 仓库，直接把这句话发给 AI（最省事）
+#### 方式 A：还没 clone 仓库，直接把这句话发给 AI（最省事）
 
 把 `<本仓库地址>` 换成仓库 URL 后，直接复制发给 Claude Code / Codex / Antigravity：
 
@@ -21,22 +28,21 @@
 4. 遇到需要我备份密钥、配 DNS、开云安全组或写入/部署到服务器时，务必停下来讲清操作步骤并等我确认；
 5. 严禁在对话里打印任何私钥、明文密码、客户端配置内容或带 token 的订阅链接。
 ```
+
 > 提示：首次搭完后，以后直接用 Claude Code / Codex / Antigravity 打开该目录（`~/my-baxian`），就会自动发现下面 4 个 `/baxian-*` Skills。
 
-### 方式 B：已经 clone 并打开了本仓库目录
+#### 方式 B：已经 clone 并打开了本仓库目录
 
 仓库已按标准路径内置 4 个自动发现的 Skills（`.claude/skills/` 供 Claude Code 自动加载，`.agents/skills/` 供 Codex / Antigravity / Cursor 自动加载），打开目录后直接输入 `/baxian-setup` 或发一句话即可：
 
 | Skill | 直接怎么喊（示例） | 做什么 |
 |---|---|---|
 | [`baxian-setup`](skills/baxian-setup/SKILL.md) | `/baxian-setup` 或「帮我搭一台代理节点」 | **首次从零搭建**（初始化 → 接入 VPS → DNS/防火墙 → 部署 → 冒烟测试 → 生成客户端配置） |
-| [`baxian-users`](skills/baxian-users/SKILL.md) | `/baxian-users` 或「给朋友开个临时账号 / 导出配置」 | **用户与客户端管理**（新增/设到期日/停用/撤销用户、导出 Clash / sing-box / 链接、查流量/审计） |
+| [`baxian-users`](skills/baxian-users/SKILL.md) | `/baxian-users` 或「给朋友开个临时账号 / 导出配置」 | **用户与客户端管理**（新增/设到期提醒/停用/撤销用户、导出 Clash / sing-box / 链接、查流量/审计） |
 | [`baxian-ops`](skills/baxian-ops/SKILL.md) | `/baxian-ops` 或「连不上帮我排查 / 打补丁 / 加节点」 | **排障与日常运维**（冒烟测试、连不上排查、安全补丁、重装 `--rekey`、回滚、加第 2+ 台节点） |
 | [`baxian-cloudflare`](skills/baxian-cloudflare/SKILL.md) | `/baxian-cloudflare` 或「开启 Cloudflare 订阅链接」 | **可选云扩展**（Cloudflare Worker 自动订阅链接、Zero Trust 保护的状态监控面板、离线邮件告警） |
 
----
-
-## 你只需要准备三样东西
+### 你只需要准备三样东西
 
 1. **一台海外 Linux VPS**（推荐 Ubuntu 22.04 / 24.04 或 Debian 12+，也兼容 Oracle Linux 8/9；内存建议 ≥ 1 GB），能通过 SSH 密钥登录且有免密 `sudo`。
 2. **一个可控 DNS 的域名**（任意注册商或 Cloudflare 均可；只需加 1 条 A 记录和 1 条 CNAME 记录）。
@@ -48,11 +54,9 @@
 
 > **单节点起步零额外依赖**：不需要建远程 Git 仓库，也不需要配置 Cloudflare API Token、Workers、Access 或 D1 —— 节点部署好后，直接在本地生成 `sing-box.json` / `clash.yaml` / `links.txt` 就能导入手机和电脑使用。
 
----
+### 核心架构与安全特性
 
-## 核心架构与安全特性
-
-### 协议栈
+#### 协议栈
 
 | 协议 | 默认端口 | 证书 | 定位 |
 |---|---|---|---|
@@ -61,7 +65,7 @@
 | **TUIC v5**（可选） | `30443/udp` | ACME DNS-01 | QUIC 备选，默认关闭；开启需在主机配置（`hosts-sm/<host>.nix`）与 `modules/users.nix` 两处同步启用 |
 | **NaiveProxy**（可选） | 跟随 REALITY 端口/udp | ACME DNS-01 | 走真 Chrome HTTP/3 栈，默认关闭；开启需在主机配置（`hosts-sm/<host>.nix`）与 `modules/users.nix` 两处同步启用 |
 
-### 为什么这套模板比手搓脚本更稳、更安全
+#### 为什么这套模板比手搓脚本更稳、更安全
 
 - **零明文凭据入库（SOPS + age 按主机隔离）**：
   - 共享用户凭据在 `secrets/secrets.sops.yaml`（每人独立 UUID/密码，撤销某人只需删配置重部署）。
@@ -78,9 +82,7 @@
   - `deploy.sh` 部署前自动检查 `fleet.json` 同步、关键文件已 `git add`、密文校验、小内存保护（`< 0.85 GB` 拒绝本机构建，拦 512 MB / 682 MB 微型实例且不误伤标称 1 GB 实测 ~0.95 GB 的常规 VPS）。
   - 激活前自动登记 `system-manager` profile 与 GC root，避免每周 Nix GC 回收在跑闭包；仅当渲染配置真实变化时才重启 `sing-box`。
 
----
-
-## 手动快速开始（不想用 AI 引导时）
+### 手动快速开始（不想用 AI 引导时）
 
 ```bash
 # 0. 克隆到本地并断开模板远端（纯本地使用，无需建远程 Git 仓库）
@@ -121,9 +123,7 @@ python3 scripts/fleet_yaml.py --write-json
 # 客户端配置在 build/<你的用户名>/（links.txt / sing-box.json / clash.yaml / uris.txt）
 ```
 
----
-
-## 仓库结构
+### 仓库结构与文档
 
 ```text
 fleet.yaml                     单一事实来源：site 全局配置 + 节点清单 + 告警阈值
@@ -158,12 +158,128 @@ skills/                        内置 4 个 AI Skills（baxian-setup / baxian-us
 docs/runbook.md                日常运维、扩缩容、回滚、补丁与排障手册
 ```
 
----
-
-## 下一步文档
-
 - **AI 引导搭建**：[skills/baxian-setup/SKILL.md](skills/baxian-setup/SKILL.md)
 - **DNS 与各云厂商防火墙速查**：[skills/baxian-setup/references/dns-and-firewall.md](skills/baxian-setup/references/dns-and-firewall.md)
 - **可选 Cloudflare 订阅与仪表盘**：[skills/baxian-setup/references/cloudflare-extensions.md](skills/baxian-setup/references/cloudflare-extensions.md)
 - **常见问题排障**：[skills/baxian-setup/references/troubleshooting.md](skills/baxian-setup/references/troubleshooting.md)
 - **日常运维手册**：[docs/runbook.md](docs/runbook.md)
+
+---
+
+<a id="english"></a>
+## English
+
+> **Never used Nix, `system-manager`, or `sops`? No problem at all.**
+> **One prompt to get started**: no need to create a private GitHub repo or even clone manually—just paste the prompt below into Claude Code, Codex, or Antigravity, and your AI assistant will clone this template locally and guide you step by step through a working single-node deployment.
+
+### One-Prompt Quickstart (AI-Guided Setup)
+
+#### Option A: Haven't cloned the repo yet (easiest)
+
+Replace `<repo-url>` with this repository's URL and paste into Claude Code / Codex / Antigravity:
+
+```text
+Help me deploy my own proxy node using <repo-url>:
+1. Clone it into a new local directory (e.g. ~/my-baxian), cd into it, and run `git remote remove origin` (local-only workflow, no remote Git repo needed);
+2. Read AGENTS.md and skills/baxian-setup/SKILL.md in that directory directly, and run all subsequent commands inside that directory;
+3. Follow the single-node workflow step by step and only ask for the minimum required inputs (skip multi-node and Cloudflare extensions for now);
+4. Always stop and ask for my explicit confirmation before key backups, DNS changes, cloud firewall rules, or any remote write/deployment to my VPS;
+5. Never print private keys, plaintext secrets, generated client config contents, or tokenized subscription URLs in chat.
+```
+
+> Tip: Once set up, open `~/my-baxian` directly in Claude Code, Codex, or Antigravity to auto-discover all 4 built-in `/baxian-*` skills below.
+
+#### Option B: Already cloned and opened this directory
+
+This repo ships 4 standard auto-discovered AI skills (`.claude/skills/` for Claude Code, `.agents/skills/` for Codex / Antigravity / Cursor). Invoke them directly or in plain language:
+
+| Skill | Example Prompt | What It Does |
+|---|---|---|
+| [`baxian-setup`](skills/baxian-setup/SKILL.md) | `/baxian-setup` or "Set up my first proxy node" | **Day-1 single-node setup** (init → onboard VPS → DNS/firewall → deploy → smoke test → client configs) |
+| [`baxian-users`](skills/baxian-users/SKILL.md) | `/baxian-users` or "Add a guest user / export configs" | **User & client management** (add/disable/revoke users via `--write-sops`, export Clash/sing-box/URIs, traffic & audit reports) |
+| [`baxian-ops`](skills/baxian-ops/SKILL.md) | `/baxian-ops` or "Troubleshoot / patch OS / add 2nd node" | **Day-2 operations** (smoke tests, connectivity debugging, OS security patching, `--rekey` after reinstall, rollback, multi-node canary) |
+| [`baxian-cloudflare`](skills/baxian-cloudflare/SKILL.md) | `/baxian-cloudflare` or "Enable Cloudflare subscription URL" | **Optional cloud extensions** (Cloudflare Worker auto-updating subscription URLs, Zero Trust Fleet dashboard, Resend offline alerts) |
+
+### What You Need (Just 3 Things)
+
+1. **One Linux VPS** (Ubuntu 22.04/24.04 or Debian 12+ recommended; Oracle Linux 8/9 also supported; ≥ 1 GB RAM recommended) with SSH key login and passwordless `sudo`.
+2. **One domain with DNS control** (any registrar or Cloudflare; only 1 `A` record + 1 `CNAME` record needed).
+3. **Local CLI tools** (one-liner on macOS):
+   ```bash
+   brew install sops age jq sing-box
+   ```
+   > SSH host key → `age` public key derivation is built in using pure Python stdlib—no `ssh-to-age` install required on macOS.
+
+> **Zero extra cloud dependencies to start**: you do not need a remote Git repo, Cloudflare API tokens, Workers, Access, or D1 for single-node usage. After deployment, `./scripts/client-config.py` generates ready-to-import `sing-box.json`, `clash.yaml`, and `links.txt` locally.
+
+### Architecture & Security Highlights
+
+#### Protocol Stack
+
+| Protocol | Default Port | TLS Cert | Role |
+|---|---|---|---|
+| **VLESS + REALITY** | `443/tcp` | None required | Primary probe-resistant transport (steals handshake from a real site; hides your domain from SNI) |
+| **Hysteria 2** | `30000-30030/udp` | ACME DNS-01 | Lossy-network favorite with `nftables` UDP port hopping against QoS throttling |
+| **TUIC v5** (optional) | `30443/udp` | ACME DNS-01 | Alternative QUIC transport (off by default; enable in both `hosts-sm/<host>.nix` and `modules/users.nix`) |
+| **NaiveProxy** (optional) | Shares REALITY port/udp | ACME DNS-01 | Real Chrome HTTP/3 stack (off by default; enable in both `hosts-sm/<host>.nix` and `modules/users.nix`) |
+
+#### Why This Template Instead of Ad-Hoc Scripts
+
+- **Zero plaintext secrets in Git or Nix store (`sops + age` per-host isolation)**:
+  - Shared user credentials live in `secrets/secrets.sops.yaml` (unique UUID/passwords per user; revoke anyone without rotating other users).
+  - Per-host secrets (REALITY private key, Hysteria2 obfs password, `acme-dns` credentials) live in `secrets/hosts/<host>.sops.yaml`, encrypted **only to admin and that specific host** (derived from its SSH Ed25519 host key; pre-deploy checks enforce exactly 2 recipients).
+  - Real `sing-box` config is decrypted at startup into `/run/baxian` (in-memory `tmpfs`, mode `0600`)—never written to disk or `/nix/store`.
+- **Least-privilege certificates (`acme-dns` delegation)**:
+  - Point `_acme-challenge.<host>.<domain>` via `CNAME` to `<subdomain>.auth.acme-dns.io`. **No DNS provider API token ever lives on your VPS.**
+- **Dual-layer SSRF & cloud-metadata protection**:
+  - Routing layer (`modules/proxy-lib.nix`): resolves domains first and blocks RFC 1918 private IPs, `100.64.0.0/10` (CGNAT / cloud metadata `100.100.100.200`), `0.0.0.0/8`, and `::ffff:0:0/96` (IPv4-mapped IPv6 bypasses).
+  - Firewall layer (`scripts/egress-guard.sh`): loads an `nftables` `inet baxian-egress` table bound to `sing-box`'s `DynamicUser` UID (silently drops private UDP to avoid `EPERM` disconnects, rejects private TCP/IPv6, permits port 53).
+- **Fast binary-cache deploys by default**:
+  - `stats.enable = false` by default pulls prebuilt `sing-box` from `cache.nixos.org` instead of compiling Go from source on low-RAM VPSes.
+- **Safe deployments & GC protection**:
+  - `deploy.sh` validates `fleet.json` sync, git-tracked files, SOPS encryption, small-host RAM guards (`< 0.85 GB`), registers `system-manager` profiles/GC roots before weekly Nix GC, and only restarts `sing-box` when the rendered config actually changes.
+
+### Manual Quickstart (Without AI)
+
+```bash
+# 0. Clone locally and disconnect upstream template remote (no remote Git repo required)
+git clone <repo-url> my-baxian && cd my-baxian
+git remote remove origin
+
+# 1. Initialize site config, admin age key, .sops.yaml, and encrypted owner credentials
+./scripts/init.sh --domain yourdomain.com --email you@yourdomain.com --user alice
+# ⚠️ Back up ~/.config/sops/age/keys.txt to your password manager immediately!
+
+# 2. Onboard your VPS (installs Nix, derives host age key, registers acme-dns, writes encrypted host secrets)
+./scripts/add-host.sh node1 --ssh ubuntu@203.0.113.10 --key ~/.ssh/id_ed25519 --tag "SG Node 1"
+
+# 3. Add the 2 DNS records (DNS Only / grey cloud on Cloudflare):
+#    A      node1.yourdomain.com                 -> <VPS_IP>
+#    CNAME  _acme-challenge.node1.yourdomain.com -> <subdomain>.auth.acme-dns.io
+#    And open TCP 443 + UDP 30000-30030 in your cloud provider's security group / firewall.
+
+# 4. Stage, run offline self-checks, and commit locally (no git push required)
+git add -A
+./scripts/check-all.sh
+git commit -m "chore: init site and add node1"
+
+# 5. Build first, then activate
+./scripts/deploy.sh node1 --build
+./scripts/deploy.sh node1
+
+# 6. End-to-end smoke test (tests REALITY + Hysteria2 egress IP)
+./scripts/smoke-test.sh node1
+
+# 7. Mark node1 status: live in fleet.yaml, sync fleet.json, and generate client configs
+python3 scripts/fleet_yaml.py --write-json
+./scripts/client-config.py
+# Generated files live in build/<your-user>/ (links.txt / sing-box.json / clash.yaml / uris.txt)
+```
+
+### Further Reading
+
+- **AI Setup Guide**: [skills/baxian-setup/SKILL.md](skills/baxian-setup/SKILL.md)
+- **DNS & Cloud Firewall Reference**: [skills/baxian-setup/references/dns-and-firewall.md](skills/baxian-setup/references/dns-and-firewall.md)
+- **Optional Cloudflare Subscription & Fleet Dashboard**: [skills/baxian-setup/references/cloudflare-extensions.md](skills/baxian-setup/references/cloudflare-extensions.md)
+- **Troubleshooting**: [skills/baxian-setup/references/troubleshooting.md](skills/baxian-setup/references/troubleshooting.md)
+- **Operations Runbook**: [docs/runbook.md](docs/runbook.md)
