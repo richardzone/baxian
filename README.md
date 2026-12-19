@@ -1,9 +1,9 @@
 # baxian-starter
 
-一套经过实战检验的自建代理节点模板仓库：**在现有 Linux VPS 上用 Nix `system-manager` 声明式管理 `sing-box`（VLESS+REALITY + Hysteria2 端口跳跃），不动系统盘，零明文密钥入库，支持从单节点平滑扩展到多节点 Fleet + 可选 Cloudflare 订阅与监控仪表盘。**
+一套开箱即用的单节点自建代理模板：**只需 1 台海外 Linux VPS + 1 个域名，用 Nix `system-manager` 声明式部署 `sing-box`（VLESS+REALITY + Hysteria2 端口跳跃），不动系统盘、零明文密钥入库。** 绝大多数人用单节点就足够；以后想加更多节点，或开启 Cloudflare 订阅链接与监控仪表盘，也都可以按需平滑扩展。
 
 > **没用过 Nix / system-manager / sops？完全没关系。**
-> 把本仓库复制成你自己的**私有仓库**，用 Claude Code / Codex / Antigravity 打开这个目录，直接复制下面这段话发给它，AI 会全程一步步带你跑通。
+> 直接把本仓库 `git clone` 到本地，用 Claude Code / Codex / Antigravity 打开这个目录，复制下面这段话发给它，AI 会全程一步步带你把节点跑通——**全程本地操作，不需要额外建私有 Git 仓库**。
 
 ---
 
@@ -12,9 +12,9 @@
 把下面这段话直接复制发给你的 AI 助手（Claude Code / Codex / Antigravity）：
 
 ```text
-请先阅读本仓库的 AGENTS.md 和 skills/baxian-setup/SKILL.md，按里面的步骤一步步帮我搭建我的第一个自建代理节点。
+请先阅读本仓库的 AGENTS.md 和 skills/baxian-setup/SKILL.md，按里面的步骤一步步帮我搭建一台自建代理节点。
 我之前没用过 Nix、system-manager 和 sops，请用通俗的中文沟通：
-1. 你先检查我本机的环境与仓库状态，然后只问我最少的必填信息；
+1. 你先检查我本机的环境与仓库状态，然后只问我最少的必填信息（默认按单节点搭建，不要提前问多节点或 Cloudflare 扩展）；
 2. 能自动跑的本地命令你直接帮我跑，但遇到需要我备份密钥、配 DNS、开云安全组或部署到服务器时，务必停下来讲清操作步骤并等我确认；
 3. 严禁在对话里打印任何私钥、明文密码、客户端配置内容或带 token 的订阅链接。
 ```
@@ -23,15 +23,15 @@
 
 ## 你只需要准备三样东西
 
-1. **一台海外 Linux VPS**（推荐 Ubuntu 22.04 / 24.04 或 Debian 12+，也兼容 Oracle Linux 8；内存建议 ≥ 1 GB），能通过 SSH 密钥登录且有免密 `sudo`。
-2. **一个可控 DNS 的域名**（任意注册商或 Cloudflare 均可；单节点起步只需加 1 条 A 记录和 1 条 CNAME 记录）。
+1. **一台海外 Linux VPS**（推荐 Ubuntu 22.04 / 24.04 或 Debian 12+，也兼容 Oracle Linux 8/9；内存建议 ≥ 1 GB），能通过 SSH 密钥登录且有免密 `sudo`。
+2. **一个可控 DNS 的域名**（任意注册商或 Cloudflare 均可；只需加 1 条 A 记录和 1 条 CNAME 记录）。
 3. **本机基础工具**（macOS 一行装齐）：
    ```bash
    brew install sops age jq sing-box
    ```
    > 节点 SSH host key 转 age 公钥已内置纯 Python 实现，macOS 无需额外安装 `ssh-to-age`。
 
-> Cloudflare 订阅 Worker 和 Fleet 监控仪表盘都是**纯可选扩展**。单节点起步**不需要**配置 Cloudflare API Token、Workers、Access 或 D1 —— 节点部署好后，直接在本地生成 `sing-box.json` / `clash.yaml` / `links.txt` 就能用。
+> **单节点起步零额外依赖**：不需要建远程 Git 仓库，也不需要配置 Cloudflare API Token、Workers、Access 或 D1 —— 节点部署好后，直接在本地生成 `sing-box.json` / `clash.yaml` / `links.txt` 就能导入手机和电脑使用。
 
 ---
 
@@ -68,6 +68,10 @@
 ## 手动快速开始（不想用 AI 引导时）
 
 ```bash
+# 0. 克隆到本地并断开模板远端（纯本地使用，无需建远程 Git 仓库）
+git clone <本仓库地址> my-baxian && cd my-baxian
+git remote remove origin
+
 # 1. 初始化站点配置、生成 admin age 密钥与 .sops.yaml、加密生成主用户凭据
 ./scripts/init.sh --domain yourdomain.com --email you@yourdomain.com --user alice
 # ⚠️ 立即把 ~/.config/sops/age/keys.txt 备份到密码管理器！
@@ -76,7 +80,7 @@
 #   SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt sops secrets/secrets.sops.yaml
 # （或把 export SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt 写入 ~/.zshrc）
 
-# 2. 接入第一台 VPS（自动装 Nix、推导 age 公钥、注册 acme-dns、生成主机配置与加密密钥）
+# 2. 接入你的 VPS（自动装 Nix、推导 age 公钥、注册 acme-dns、生成主机配置与加密密钥）
 ./scripts/add-host.sh node1 --ssh ubuntu@203.0.113.10 --key ~/.ssh/id_ed25519 --tag "SG Node 1"
 
 # 3. 按脚本提示在 DNS 控制台配好两条灰云（DNS Only）记录：
@@ -84,7 +88,7 @@
 #    CNAME  _acme-challenge.node1.yourdomain.com -> <subdomain>.auth.acme-dns.io
 #    并在云控制台安全组放行 TCP 443 与 UDP 30000-30030
 
-# 4. 提交并运行本地离线总检
+# 4. 本地提交并运行离线总检（不需要 git push）
 git add -A && git commit -m "chore: init site and add node1"
 ./scripts/check-all.sh
 
@@ -92,7 +96,7 @@ git add -A && git commit -m "chore: init site and add node1"
 ./scripts/deploy.sh node1 --build
 ./scripts/deploy.sh node1
 
-# 6. 端到端冒烟测试（单节点支持本机直测 REALITY + Hysteria2）
+# 6. 端到端冒烟测试（单节点本机直测 REALITY + Hysteria2）
 ./scripts/smoke-test.sh node1
 
 # 7. 把 fleet.yaml 里 node1 的 status 改成 live，同步 fleet.json，生成客户端配置

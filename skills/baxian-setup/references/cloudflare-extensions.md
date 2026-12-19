@@ -83,13 +83,13 @@
    access_team: "https://your-team.cloudflareaccess.com"
    access_aud: "<AUD Tag>"
    ```
-4. **同步 JSON、提交推送并重新部署节点**（让节点开启 `baxian-fleet-report.timer`；`publish-fleet-dashboard.sh` 会按 `origin/main` 计算目标版本，所以必须先提交推送）：
+4. **同步 JSON、本地提交并重新部署节点**（让节点开启 `baxian-fleet-report.timer`；若绑定了自己的远程 Git 仓库也一并 `git push`，否则 `publish-fleet-dashboard.sh` 会自动用本地 `HEAD` 作为目标版本）：
    ```bash
    python3 scripts/fleet_yaml.py --write-json
    git add fleet.yaml fleet.json
    git commit -m "feat: configure fleet dashboard"
-   git push
-   ./scripts/deploy-fleet.sh --all
+   # 如果绑定了自己的远程仓：git push
+   ./scripts/deploy.sh <节点名>       # 单节点（多节点用 ./scripts/deploy-fleet.sh --all）
    ```
 5. **发布仪表盘 Worker**：
    ```bash

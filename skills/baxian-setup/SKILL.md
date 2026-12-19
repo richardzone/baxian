@@ -1,11 +1,11 @@
 ---
 name: baxian-setup
-description: 面向零 Nix / system-manager / sops 经验同事的交互式向导：从把 baxian-starter 公开模板复制/导入为你自己的私有仓库开始，一步步完成初始化、接入第一台 Linux VPS、配置 DNS 与云安全组、部署 sing-box（VLESS+REALITY + Hysteria2）、冒烟测试并生成客户端配置，以及按需开启多节点或 Cloudflare 订阅/仪表盘扩展。
+description: 面向零 Nix / system-manager / sops 经验同事的交互式向导：默认按单节点快速起步，从本地 clone 的目录直接开始（无需建远程私有仓库），一步步完成初始化、接入一台 Linux VPS、配置 DNS 与云安全组、部署 sing-box（VLESS+REALITY + Hysteria2）、冒烟测试并生成客户端配置；多节点与 Cloudflare 订阅/仪表盘作为最后的可选进阶。
 ---
 
 # baxian-setup —— 零门槛自建代理一键搭建向导
 
-你正在协助一位**之前没用过 Nix、system-manager 或 sops** 的同事，基于本仓库从零搭起属于他们自己的代理节点。
+你正在协助一位**之前没用过 Nix、system-manager 或 sops** 的同事，基于本仓库从零搭起属于他们自己的代理节点。**默认按单节点流程推进**（绝大多数人只需要 1 台 VPS，不要提前抛出多节点或 Cloudflare Worker 等复杂概念）。
 
 ## 沟通原则与安全护栏（始终遵守）
 
@@ -24,7 +24,7 @@ description: 面向零 Nix / system-manager / sops 经验同事的交互式向�
 ### Phase 0：检查本机环境与仓库状态（AI 自动执行）
 
 1. 运行只读检查：
-   - 确认当前目录是用户的**私有** git 仓库（若还没 `git remote` 或仍是模板示例，提醒用户务必推到**私有仓库**，不要公开）。
+   - 确认当前目录是一个本地 git 仓库（**不需要**用户新建远程 GitHub 私有仓库，全程本地 `git commit` 即可；如果 `git remote get-url origin` 仍指向上游模板 `baxian-starter`，顺手执行 `git remote remove origin` 断开上游远端即可，避免以后混淆。仅当用户主动问及远程备份时，提醒备份请放私有仓库即可）。
    - 检查本机工具是否齐备：`sops`、`age-keygen`、`jq`、`openssl`、`python3`、`sing-box`、`dig`、`rsync`。
    - 检查 `fleet.yaml` 中 `site.base_domain` 是否还是 `example.com`，以及 `.sops.yaml`、`secrets/secrets.sops.yaml`、`hosts-sm/*.nix` 的现状。
 2. 若缺本机工具：给出精准的安装命令（macOS：`brew install sops age jq sing-box`），等用户装完再继续。
@@ -34,15 +34,15 @@ description: 面向零 Nix / system-manager / sops 经验同事的交互式向�
 
 ### Phase 1：只问最少的必填信息（AI 提问）
 
-如果仓库还没初始化，一次性向用户确认这 **5 项最少必填信息**（不要提前问 Cloudflare Worker/Access/D1 等可选项！）：
+如果仓库还没初始化，一次性向用户确认这 **5 项最少必填信息**（默认单节点，不要提前问多节点或 Cloudflare Worker/Access/D1 等可选项！）：
 
-1. **你的根域名**：例如 `myproxy.net`（节点默认域名为 `<节点名>.<根域名>`）
+1. **你的根域名**：例如 `myproxy.net`（节点域名默认为 `<节点名>.<根域名>`）
 2. **你的邮箱**：用于 Let's Encrypt ACME 证书到期通知
 3. **你想用的主用户名**：以字母或下划线开头，仅字母/数字/连字符/下划线，例如 `alice`（默认 `owner`）
-4. **第一台 VPS 的 SSH 登录信息**：
+4. **你的 VPS SSH 登录信息**：
    - `user@公网IP`（例如 `ubuntu@203.0.113.10`；若 SSH 非 22 端口，顺便告知端口号用于 `--port`）
    - 本机 SSH 私钥路径（例如 `~/.ssh/id_ed25519`）
-5. **第一台节点的短名字和客户端显示名**：
+5. **节点的短名字和客户端显示名**：
    - 短名字（须以字母开头，仅字母/数字/连字符/下划线，如 `sg1`、`jp1`、`node1`）
    - 客户端里看到的名字（如 `SG Node 1`）
 
@@ -65,7 +65,7 @@ description: 面向零 Nix / system-manager / sops 经验同事的交互式向�
 
 ---
 
-### Phase 3：接入第一台 VPS（门禁 4 前置确认 → AI 执行 `add-host.sh`）
+### Phase 3：接入 VPS（门禁 4 前置确认 → AI 执行 `add-host.sh`）
 
 1. 先检查 SSH 连通性（首次连接时如 `known_hosts` 还没有该 IP 指纹，请让用户自己手工运行一次 `ssh [-p <端口>] -i <私钥> <user@ip>` 核对指纹并确认免密 `sudo -n true` 可用）。
 2. **向用户说明即将对目标机做的事并请求确认**：
@@ -145,9 +145,9 @@ description: 面向零 Nix / system-manager / sops 经验同事的交互式向�
 
 ---
 
-### Phase 7：按需扩展（只在用户主动需要时介绍）
+### Phase 7：按需进阶（单节点用户可跳过，直接用就好）
 
-节点已经跑通后，简短告诉用户以后还可以随时做这三件事，等用户点头再展开：
-1. **加第 2+ 台节点**：重复 `add-host.sh` → 配 DNS/防火墙 → `deploy-fleet.sh --all`（自带金丝雀保护）。
-2. **给家人/朋友开独立账号**：改 `modules/users.nix` + `./scripts/keygen.sh --user <名>`（每人独立凭据、可随时单独撤销）。
-3. **开启 Cloudflare 订阅链接（手机自动更新）与 Fleet 监控仪表盘**：见 [references/cloudflare-extensions.md](references/cloudflare-extensions.md)。
+单节点到这里就已经全部完成、可以正常使用了。只用一两句话告诉用户以后有需要时还能随时做这些事，不要主动展开：
+1. **给家人/朋友开独立账号**：改 `modules/users.nix` + `./scripts/keygen.sh --user <名>`（每人独立凭据、可随时单独撤销）。
+2. **以后加第 2+ 台节点**：重复 `add-host.sh` → 配 DNS/防火墙 → `deploy-fleet.sh --all`（自带金丝雀保护）。
+3. **开启 Cloudflare 自动订阅链接或状态监控面板**：见 [references/cloudflare-extensions.md](references/cloudflare-extensions.md)。
