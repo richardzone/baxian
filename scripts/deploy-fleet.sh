@@ -154,7 +154,30 @@ build_on() {  # $1 构建机，其余为目标机 → 输出 "host storepath" �
   paste -d' ' <(printf '%s\n' "$@") <(echo "$outs")
 }
 
-# ── 计划：在 planner 上只求值不构建，跳过已是目标版本的机器 ────
+# ── 计划：先做本地安全前置校验并准备 planner（防 1 GB 机无 swap 求值 OOM），再统一求值 ────
+preflight_fleet() {
+  [ -f secrets/secrets.sops.yaml ] || { log "缺少 secrets/secrets.sops.yaml（先运行 ./scripts/init.sh）"; exit 1; }
+  grep -q 'ENC\[' secrets/secrets.sops.yaml || { log "secrets/secrets.sops.yaml 未加密，拒绝部署"; exit 1; }
+  local req h n
+  for req in fleet.yaml fleet.json .sops.yaml secrets/secrets.sops.yaml; do
+    git ls-files --error-unmatch "$req" >/dev/null 2>&1 \
+      || { log "${req} 还没有被 git 跟踪（deploy-fleet.sh 只同步已 git add 的文件）：请先 git add 并提交"; exit 1; }
+  done
+  for h in "${hosts[@]}"; do
+    [ -f "hosts-sm/${h}.nix" ] || { log "没有 hosts-sm/${h}.nix（先运行 ./scripts/add-host.sh ${h} ...）"; exit 1; }
+    [ -f "secrets/hosts/${h}.sops.yaml" ] || { log "缺少 secrets/hosts/${h}.sops.yaml（先运行 ./scripts/add-host.sh ${h} ...）"; exit 1; }
+    grep -q 'ENC\[' "secrets/hosts/${h}.sops.yaml" || { log "secrets/hosts/${h}.sops.yaml 未加密，拒绝部署"; exit 1; }
+    n=$(grep -c 'recipient: age1' "secrets/hosts/${h}.sops.yaml" || true)
+    [ "$n" = 2 ] || { log "secrets/hosts/${h}.sops.yaml 有 ${n} 个收件人（应该只有 admin 和这台）"; exit 1; }
+    for req in "hosts-sm/${h}.nix" "secrets/hosts/${h}.sops.yaml"; do
+      git ls-files --error-unmatch "$req" >/dev/null 2>&1 \
+        || { log "${req} 还没有被 git 跟踪：请先 git add 并提交"; exit 1; }
+    done
+  done
+}
+preflight_fleet
+"$REPO/scripts/deploy.sh" "$planner" --prepare
+
 git ls-files -z --cached | rsync -a --delete --from0 --files-from=- ./ "${planner}:baxian/"
 want=$(ssh -n "${ssh_opts[@]}" "$planner" "cd ~/baxian && ${nixenv} && nix eval --json \
   --apply 's: builtins.mapAttrs (n: v: v.outPath) s' .#systemConfigs")
@@ -216,15 +239,25 @@ if [ "$build_only" = 1 ]; then
 fi
 [ -s "$pairs_file" ] && log "开始拷贝 + 激活"
 
-# 挑一台别的节点做 Hysteria2 冒烟测试中转（如果只有 1 台节点则返回空，smoke-test.sh 会走本机直测）
+# 挑一台别的「已部署（status: live 或已是最新 current）」节点做 Hysteria2 冒烟测试中转；
+# 避免同时部署多台全新 pending 节点时金丝雀误选尚未装 sing-box 的另一台机器导致失败。
+live_hosts=()
+while IFS= read -r lh; do [ -n "$lh" ] && live_hosts+=("$lh"); done < <(python3 scripts/fleet_yaml.py --names live 2>/dev/null || true)
+
 pick_hy2_via() {
   local target="$1" other
-  for other in "${hosts[@]}"; do
+  for other in "${live_hosts[@]+"${live_hosts[@]}"}"; do
     if [ "$other" != "$target" ]; then
       echo "$other"
       return 0
     fi
   done
+  while read -r other _ st; do
+    if [ "$other" != "$target" ] && [ "$st" = "current" ]; then
+      echo "$other"
+      return 0
+    fi
+  done < "$plan_file"
 }
 
 deploy_one() {  # $1 host $2 out $3 index

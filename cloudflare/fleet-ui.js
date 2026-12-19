@@ -10,7 +10,7 @@ const SEV_LABEL = { crit: "严重", warn: "注意", info: "提示" };
 const SYSTEM_PORTS = new Set([22, 53, 68, 111, 323, 546]);
 
 const e = (x) => String(x ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const pill = (text, cls) => `<span class="pill ${cls}">${e(text)}</span>`;
+const pill = (text, cls) => `<span class="pill ${e(cls)}">${e(text)}</span>`;
 
 function humanIb(n) {
   if (n == null) return "—";
@@ -23,7 +23,8 @@ function ratioBar(r, warn = 0.8, crit = 0.95) {
   if (r == null) return '<span class="muted">—</span>';
   const cls = r >= crit ? "crit" : r >= warn ? "warn" : "ok";
   const pct = Math.max(0, Math.min(r, 1)) * 100;
-  return `<span class="bar ${cls}" title="${(r * 100).toFixed(1)}%"><span style="width:${pct.toFixed(1)}%"></span></span><span class="pct">${Math.round(r * 100)}%</span>`;
+  // 用原生 <progress> 代替内联样式属性，严格兼容 Worker 下发的 CSP style-src 'self'
+  return `<progress class="bar ${cls}" value="${pct.toFixed(1)}" max="100" title="${(r * 100).toFixed(1)}%"></progress><span class="pct">${Math.round(r * 100)}%</span>`;
 }
 
 function hostRows(inv, st, nowS) {

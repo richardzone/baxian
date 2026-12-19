@@ -43,9 +43,10 @@ def all_active_line():
 
 def activate_source():
     text = DEPLOY.read_text()
+    mv = re.search(r"^validate_store_path\(\) \{\n.*?^\}\n", text, re.S | re.M)
     m = re.search(r"^activate\(\) \{\n.*?^\}\n", text, re.S | re.M)
     assert m, "deploy.sh 里找不到 activate()"
-    return all_active_line() + m.group(0)
+    return (mv.group(0) if mv else "") + all_active_line() + m.group(0)
 
 
 def run(render_rc, singbox_down=0, activate_fail=0, health_fail=0, activated_fail=0):

@@ -47,7 +47,7 @@ dig +short CNAME _acme-challenge.node1.yourdomain.com @1.1.1.1
 - **Oracle Cloud (OCI)**：
   - 入口：Networking → Virtual Cloud Networks → 你的 VCN → Subnets → Public Subnet → Security Lists → Default Security List → **Add Ingress Rules**。
   - 加 2 条规则：Source CIDR `0.0.0.0/0`，IP Protocol `TCP` 目标端口 `443`；以及 `UDP` 目标端口 `30000-30030`。
-  - *提示*：OCI 的 Ubuntu/OL8 镜像自带系统级 `iptables REJECT` 或 `firewalld`，`baxian-firewall` 部署时会自动在 REJECT 前插入放行规则，无需手动改系统 iptables。
+  - *提示*：宿主机自带的 `firewalld`、`ufw`（启用态）或含 `REJECT` 的 `iptables`，`baxian-firewall` 部署时会自动放行上述端口；如仍连不上可用 `sudo ufw status` / `sudo nft list ruleset` 排查。
 - **AWS EC2 / Lightsail**：
   - EC2：Instances → 选中实例 → Security → Security groups → Edit inbound rules，添加 Custom TCP `443` 和 Custom UDP `30000-30030`（Source `0.0.0.0/0`）。
   - Lightsail：实例页 → Networking → IPv4 Firewall → Add rule。

@@ -83,18 +83,51 @@ tsh() { ssh -n "${ssh_opts[@]}" "$host" "$@"; }
 
 remote_status() { rsh "cat ~/${state}.out 2>/dev/null; systemctl is-active ${unit} 2>/dev/null || true"; }
 
+validate_store_path() {
+  local p="$1"
+  if [[ ! "$p" =~ ^/nix/store/[A-Za-z0-9._+-]+$ ]] || [[ "$p" == *".."* ]]; then
+    log "错误：非法的 Nix store 路径「${p}」，拒绝执行远端命令"
+    exit 1
+  fi
+}
+
 prepare_host() {
   local h="$1" what="${2:-full}"
   ssh "${ssh_opts[@]}" "$h" "WHAT=${what} MIN=${min_mem_swap_mb} LOW=${low_mem_mb} bash -s" <<'REMOTE' 2>&1 | sed "s/^/  [${h}] /" >&2
 set -euo pipefail
+install_pkg() {
+  local pkg="$1"
+  if command -v apt-get >/dev/null 2>&1; then
+    sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$pkg"
+  elif command -v dnf >/dev/null 2>&1; then
+    sudo dnf -y -q install "$pkg"
+  elif command -v yum >/dev/null 2>&1; then
+    sudo yum -y -q install "$pkg"
+  else
+    echo "错误：缺少基础工具 ${pkg}，且未识别包管理器（apt-get/dnf/yum），请手工安装后重试" >&2
+    return 1
+  fi
+}
+for tool in curl rsync; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "缺少 ${tool}，自动安装中…"
+    install_pkg "$tool"
+  fi
+done
 if [ ! -x /nix/var/nix/profiles/default/bin/nix ]; then
   echo "没装 Nix，安装中（Determinate 安装器）…"
-  curl -fsSL https://install.determinate.systems/nix -o /tmp/nix-install.sh
-  sh /tmp/nix-install.sh install --no-confirm > /tmp/nix-install.log 2>&1 \
-    || { tail -20 /tmp/nix-install.log; exit 1; }
+  nix_tmp=$(mktemp -d)
+  trap 'rm -rf "$nix_tmp"' EXIT
+  curl -fsSL https://install.determinate.systems/nix -o "$nix_tmp/nix-install.sh"
+  sh "$nix_tmp/nix-install.sh" install --no-confirm > "$nix_tmp/nix-install.log" 2>&1 \
+    || { tail -20 "$nix_tmp/nix-install.log"; exit 1; }
   echo "Nix 装好了"
 fi
 if command -v getenforce >/dev/null && [ "$(getenforce)" = Enforcing ]; then
+  if ! command -v semanage >/dev/null 2>&1; then
+    echo "SELinux Enforcing 下缺少 semanage，安装 policycoreutils-python-utils…"
+    install_pkg policycoreutils-python-utils
+  fi
   rule='/nix/store/[^/]+-unit-[^/]+\.(service|socket|target|timer|mount|automount|path|slice|swap)(/.*)?'
   old_rule='/nix/store/[^/]+-unit-[^/]+(/.*)?'
   local_rules=$(sudo semanage fcontext -l -C 2>/dev/null || true)
@@ -110,9 +143,11 @@ if command -v getenforce >/dev/null && [ "$(getenforce)" = Enforcing ]; then
   if command -v sesearch >/dev/null \
      && ! sesearch -A -s init_t -t var_lib_t -c lnk_file -p read 2>/dev/null | grep -q read; then
     echo "SELinux 策略太旧（RHBZ#2118784），升级 selinux-policy-targeted…"
+    selinux_log=$(mktemp)
     sudo dnf -y -q --disablerepo='*' --enablerepo='ol8_baseos_latest,ol8_appstream' \
-      update selinux-policy-targeted > /tmp/baxian-selinux-update.log 2>&1 \
-      || { tail -20 /tmp/baxian-selinux-update.log; exit 1; }
+      update selinux-policy-targeted > "$selinux_log" 2>&1 \
+      || { tail -20 "$selinux_log"; rm -f "$selinux_log"; exit 1; }
+    rm -f "$selinux_log"
     sesearch -A -s init_t -t var_lib_t -c lnk_file -p read | grep -q read \
       || { echo "升级后仍然没有这条规则，请人工检查"; exit 1; }
     echo "SELinux 策略已升级"
@@ -240,6 +275,7 @@ start_build() {
 
 copy_closure() {
   local out="$1" paths missing n attempt
+  validate_store_path "$out"
   prepare_host "$host" nix-only
   paths=$(rsh "${nixenv}; nix-store -qR '${out}'")
   for attempt in 1 2 3 4 5 6; do
@@ -262,6 +298,7 @@ copy_closure() {
 
 register_profile() {
   local out="$1"
+  validate_store_path "$out"
   tsh "${nixenv}; gc=/nix/var/nix/gcroots/system-manager-current
        if [ -L \"\$gc\" ] && [ ! -e \"\$gc\" ]; then sudo rm -f \"\$gc\"; fi
        old=\$(sed -n 's/^out=//p' /var/lib/baxian/deployed 2>/dev/null)
@@ -278,6 +315,7 @@ all_active='allup() { for u in sing-box baxian-firewall baxian-sysctl; do system
 
 activate() {
   local out="$1"
+  validate_store_path "$out"
   tsh "if command -v getenforce >/dev/null && [ \"\$(getenforce)\" = Enforcing ]; then
          ${nixenv}; nix-store -qR '${out}' | sudo xargs restorecon -R
        fi"
@@ -375,6 +413,7 @@ case "$mode" in
     echo "$out"
     ;;
   --activate)
+    validate_store_path "$prebuilt"
     [ "$builder" = "$host" ] || copy_closure "$prebuilt"
     activate "$prebuilt"
     ;;

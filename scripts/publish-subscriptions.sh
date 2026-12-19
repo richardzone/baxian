@@ -137,9 +137,15 @@ res=$(api -X PUT "https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/worke
 jq -e .success >/dev/null <<<"$res" || { echo "上传失败：$(jq -c .errors <<<"$res")" >&2; exit 1; }
 echo "Worker ${SCRIPT} 已更新"
 
+# 关闭默认的 *.workers.dev 子域，避免绕过自定义域名上的 WAF / 限流 / 日志策略
+api -X POST "https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/workers/scripts/${SCRIPT}/subdomain" \
+  -H "Content-Type: application/json" --data '{"enabled":false}' >/dev/null || true
+
+domain_payload=$(jq -n --arg h "$HOSTNAME" --arg s "$SCRIPT" --arg z "$ZONE" \
+  '{hostname:$h, service:$s, zone_id:$z, environment:"production"}')
 res=$(api -X PUT "https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/workers/domains" \
   -H "Content-Type: application/json" \
-  --data "{\"hostname\":\"${HOSTNAME}\",\"service\":\"${SCRIPT}\",\"zone_id\":\"${ZONE}\",\"environment\":\"production\"}")
+  --data "$domain_payload")
 jq -e .success >/dev/null <<<"$res" || { echo "绑定域名失败：$(jq -c .errors <<<"$res")" >&2; exit 1; }
 unset CF
 echo "已绑定 https://${HOSTNAME}"

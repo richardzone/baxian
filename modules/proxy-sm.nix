@@ -84,7 +84,13 @@ let
   # 启动前：解密 → 填充占位符 → 写入 /run（tmpfs, 0600）
   renderConfig = pkgs.writeShellApplication {
     name = "baxian-render-config";
-    runtimeInputs = with pkgs; [ sops ssh-to-age jq coreutils ];
+    runtimeInputs = with pkgs; [ sops ssh-to-age jq coreutils gnugrep diffutils ];
+    # 1 GB VPS 上运行 Haskell shellcheck 容易 OOM；完整 shellcheck 由本机 scripts/check-all.sh 把关，构建期仅跑 bash -n
+    checkPhase = ''
+      runHook preCheck
+      ${pkgs.stdenv.shellDryRun} "$target"
+      runHook postCheck
+    '';
     text = ''
       set -euo pipefail
       umask 077
@@ -124,16 +130,16 @@ let
       else
         echo '{}' > "$run_dir/host.json"
       fi
-      jq -s '.[0] + {hosts: {"${name}": .[1]}}' "$run_dir/shared.json" "$run_dir/host.json" > "$run_dir/secrets.json"
+      jq -s --arg host ${lib.escapeShellArg name} '.[0] + {hosts: {($host): .[1]}}' "$run_dir/shared.json" "$run_dir/host.json" > "$run_dir/secrets.json"
       rm -f "$run_dir/shared.json" "$run_dir/host.json"
 
-      jq --slurpfile s "$run_dir/secrets.json" '
+      jq --arg host ${lib.escapeShellArg name} --slurpfile s "$run_dir/secrets.json" '
         def resolve:
           if type == "string" and startswith("@@") and endswith("@@") then
             . as $orig
             | ( .[2:-2] | split(":") ) as $p
             | ( if   $p[0] == "user"   then $s[0].users[$p[1]][$p[2]]?
-                elif $p[0] == "host"   then $s[0].hosts["${name}"][$p[1]]?
+                elif $p[0] == "host"   then $s[0].hosts[$host][$p[1]]?
                 elif $p[0] == "global" then $s[0][$p[1]]?
                 else null end ) as $v
             | if $v == null then $orig else $v end
@@ -201,6 +207,12 @@ let
   egressGuard = pkgs.writeShellApplication {
     name = "baxian-egress-guard";
     runtimeInputs = with pkgs; [ nftables gawk coreutils ];
+    # 完整 shellcheck -s bash 由本机 scripts/check-all.sh 把关，避免 1 GB VPS 构建期拉取 Haskell shellcheck
+    checkPhase = ''
+      runHook preCheck
+      ${pkgs.stdenv.shellDryRun} "$target"
+      runHook postCheck
+    '';
     text = builtins.readFile ../scripts/egress-guard.sh;
   };
 
@@ -216,6 +228,18 @@ let
         "$fc" --permanent --query-port="$p" >/dev/null 2>&1 || "$fc" --permanent --add-port="$p" >/dev/null
       done
       echo "firewalld 已放行 tcp: $tcp  udp: $udp"
+    fi
+
+    ufw_bin=/usr/sbin/ufw; [ -x "$ufw_bin" ] || ufw_bin=$(command -v ufw 2>/dev/null || true)
+    if [ -n "$ufw_bin" ] && "$ufw_bin" status 2>/dev/null | ${pkgs.gnugrep}/bin/grep -qi '^Status: active'; then
+      for p in $tcp; do
+        "$ufw_bin" allow "$p/tcp" >/dev/null 2>&1 || true
+      done
+      for p in $udp; do
+        p=''${p/-/:}
+        "$ufw_bin" allow "$p/udp" >/dev/null 2>&1 || true
+      done
+      echo "ufw 已放行 tcp: $tcp  udp: $udp"
     fi
 
     for ipt in /usr/sbin/iptables /usr/sbin/ip6tables; do

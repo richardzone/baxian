@@ -48,6 +48,7 @@ def run(singbox_check_ok=True, live_same=False, missing_field=False, no_host_fil
                 .replace("${secretsPath}", f"{t}/secrets.sops.yaml")
                 .replace("${hostSecretsPath}", f"{t}/host-secrets.sops.yaml")
                 .replace("${configTemplate}", f"{t}/tpl.json")
+                .replace("${lib.escapeShellArg name}", "testhost")
                 .replace("${name}", "testhost")
                 .replace("${singboxPkg}/bin/sing-box", f"{t}/bin/sing-box")
                 .replace("''${", "${")
@@ -77,6 +78,37 @@ def run(singbox_check_ok=True, live_same=False, missing_field=False, no_host_fil
 
 @unittest.skipIf(shutil.which("jq") is None, "需要 jq")
 class RenderCheck(unittest.TestCase):
+    def test_audit_hardening_invariants(self):
+        # P0-1：renderConfig / egressGuard 走 shellDryRun 防 1GB VPS Haskell shellcheck OOM，且补齐 gnugrep + diffutils
+        nix_src = SRC.read_text(encoding="utf-8")
+        self.assertIn("gnugrep diffutils", nix_src)
+        self.assertGreaterEqual(nix_src.count("pkgs.stdenv.shellDryRun"), 2)
+        self.assertIn("ufw", nix_src)
+        # P0-2：fleet-ui.js 零内联 style= 属性（兼容严格 CSP style-src 'self'），pill 转义 cls
+        ui_src = (ROOT / "cloudflare/fleet-ui.js").read_text(encoding="utf-8")
+        self.assertNotIn('style="', ui_src)
+        self.assertIn("${e(cls)}", ui_src)
+        # P1-1：publish-subscriptions.sh 关闭 workers.dev 子域
+        pub_sub = (ROOT / "scripts/publish-subscriptions.sh").read_text(encoding="utf-8")
+        self.assertIn('/subdomain"', pub_sub)
+        # P1-2：deploy.sh 拒绝非法 store 路径，add-host.sh 拒绝 --ssh 中的 host:port 与换行符
+        r_bad_out = subprocess.run(
+            ["/bin/bash", str(ROOT / "scripts/deploy.sh"), "node1", "--activate", "/nix/store/bad'path"],
+            capture_output=True, text=True,
+        )
+        self.assertNotEqual(r_bad_out.returncode, 0)
+        r_nl = subprocess.run(
+            ["/bin/bash", str(ROOT / "scripts/add-host.sh"), "node1", "--ssh", "u@203.0.113.10\nProxyCommand x"],
+            capture_output=True, text=True,
+        )
+        self.assertNotEqual(r_nl.returncode, 0)
+        r_hp = subprocess.run(
+            ["/bin/bash", str(ROOT / "scripts/add-host.sh"), "node1", "--ssh", "u@203.0.113.10:2222"],
+            capture_output=True, text=True,
+        )
+        self.assertNotEqual(r_hp.returncode, 0)
+        self.assertIn("--port", r_hp.stderr)
+
     def test_host_file_missing_reports_placeholder(self):
         rc, out, _, live = run(no_host_file=True)
         self.assertNotEqual(rc, 0, out)

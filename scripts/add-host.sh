@@ -20,16 +20,17 @@
 
 set -euo pipefail
 
-usage="用法: add-host.sh <host> [--ssh user@addr --key <私钥>] [--system <x86_64-linux|aarch64-linux>] [--tag 名称] [--domain 域名] [--handshake 域名] [--rekey]"
+usage="用法: add-host.sh <host> [--ssh user@addr --key <私钥>] [--port <SSH端口>] [--system <x86_64-linux|aarch64-linux>] [--tag 名称] [--domain 域名] [--handshake 域名] [--rekey]"
 case "${1:-}" in
   -h|--help) echo "$usage"; exit 0 ;;
 esac
 host="${1:?$usage}"; shift
-ssh_target="" key="" system="" tag="" domain="" handshake="www.microsoft.com" rekey=0
+ssh_target="" key="" ssh_port="" system="" tag="" domain="" handshake="www.microsoft.com" rekey=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --ssh) ssh_target="${2:?--ssh 需要 user@addr}"; shift 2 ;;
     --key) key="${2:?--key 需要私钥路径}"; shift 2 ;;
+    --port) ssh_port="${2:?--port 需要端口号}"; shift 2 ;;
     --system) system="${2:?--system 需要架构}"; shift 2 ;;
     --tag) tag="${2:?--tag 需要展示名}"; shift 2 ;;
     --domain) domain="${2:?--domain 需要域名}"; shift 2 ;;
@@ -40,6 +41,21 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+reject_newlines() {
+  local label="$1" val="$2"
+  case "$val" in
+    *$'\n'*|*$'\r'*)
+      echo "错误：参数 ${label} 不得包含换行控制字符" >&2
+      exit 1 ;;
+  esac
+}
+reject_newlines "host" "$host"
+reject_newlines "--ssh" "$ssh_target"
+reject_newlines "--key" "$key"
+reject_newlines "--port" "$ssh_port"
+reject_newlines "--domain" "$domain"
+reject_newlines "--handshake" "$handshake"
+
 # 校验节点名（用于 Nix 属性名和 YAML anchor）
 if ! printf '%s\n' "$host" | grep -Eq '^[A-Za-z][A-Za-z0-9_-]*$'; then
   echo "错误：主机名「${host}」不合法，只能包含字母、数字、连字符和下划线，且须以字母开头" >&2
@@ -49,9 +65,25 @@ if [ "$host" = "admin" ]; then
   echo "错误：主机名不能为「admin」（会与 .sops.yaml 中的 &admin 锚点冲突）" >&2
   exit 1
 fi
-if [ -n "$ssh_target" ] && ! printf '%s\n' "$ssh_target" | grep -Eq '^[^[:space:]@]+@[^[:space:]@]+$'; then
-  echo "错误：--ssh 参数「${ssh_target}」格式不合法，必须为 user@host（含 @ 且两侧非空、无空白）" >&2
-  exit 1
+if [ -n "$ssh_target" ]; then
+  if ! printf '%s\n' "$ssh_target" | grep -Eq '^[^[:space:]@]+@[^[:space:]@]+$'; then
+    echo "错误：--ssh 参数「${ssh_target}」格式不合法，必须为 user@host（含 @ 且两侧非空、无空白）" >&2
+    exit 1
+  fi
+  ssh_host_part="${ssh_target#*@}"
+  case "$ssh_host_part" in
+    *:*)
+      if ! printf '%s\n' "$ssh_host_part" | grep -Eq '^[0-9a-fA-F:]+$'; then
+        echo "错误：--ssh 中不要用 host:port 写法，请把非 22 端口通过 --port <端口> 传入" >&2
+        exit 1
+      fi ;;
+  esac
+fi
+if [ -n "$ssh_port" ]; then
+  if ! printf '%s\n' "$ssh_port" | grep -Eq '^[0-9]+$' || [ "$ssh_port" -lt 1 ] || [ "$ssh_port" -gt 65535 ]; then
+    echo "错误：--port「${ssh_port}」不合法，必须为 1..65535 之间的整数" >&2
+    exit 1
+  fi
 fi
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -86,9 +118,14 @@ tag="${tag:-$host}"
 if ! grep -qE "^Host ([^#]* )?${host}( |$)" "$HOME/.ssh/config" 2>/dev/null; then
   [ -n "$ssh_target" ] && [ -n "$key" ] || { log "$HOME/.ssh/config 里没有 ${host}，需要提供 --ssh user@addr 和 --key <私钥>"; exit 1; }
   mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
-  log "$HOME/.ssh/config 加别名 ${host} → ${ssh_target}"
-  printf '\nHost %s\n    HostName %s\n    User %s\n    IdentityFile %s\n    IdentitiesOnly yes\n' \
-    "$host" "${ssh_target#*@}" "${ssh_target%@*}" "$key" >> "$HOME/.ssh/config"
+  log "$HOME/.ssh/config 加别名 ${host} → ${ssh_target}${ssh_port:+ (port ${ssh_port})}"
+  {
+    printf '\nHost %s\n    HostName %s\n    User %s\n' "$host" "${ssh_target#*@}" "${ssh_target%@*}"
+    [ -n "$ssh_port" ] && printf '    Port %s\n' "$ssh_port"
+    printf '    IdentityFile %s\n    IdentitiesOnly yes\n' "$key"
+  } >> "$HOME/.ssh/config"
+elif [ -n "$ssh_target" ] || [ -n "$key" ] || [ -n "$ssh_port" ]; then
+  log "⚠️  $HOME/.ssh/config 已存在 Host ${host}，将直接复用已有 SSH 配置（忽略本次 --ssh/--key/--port；如需修改 IP 或端口请编辑 $HOME/.ssh/config）"
 fi
 ssh -n -o BatchMode=yes -o ConnectTimeout=20 "$host" 'sudo -n true' \
   || { log "连不上 ${host}，或没有免密 sudo（首次连接请先手工 ssh ${host} 确认指纹）"; exit 1; }
@@ -497,7 +534,7 @@ cpu_n=$(ssh -n "$host" "nproc" 2>/dev/null || echo "")
 disk_gb=$(ssh -n "$host" "df -P -BG / | awk 'NR==2{sub(\"G\",\"\",\$2); print \$2}'" 2>/dev/null || echo "")
 
 added=$(python3 - "$host" "$system" "$domain" "$os_pretty" "$ram_gb" "$cpu_n" "$disk_gb" <<'PY'
-import datetime, re, sys
+import datetime, json, re, sys
 from pathlib import Path
 
 h, sysname, domain, os_pretty, ram_gb, cpu_n, disk_gb = sys.argv[1:8]
@@ -525,7 +562,7 @@ entry = (
     f"    region: null\n"
     f"    shape:\n"
     + "\n".join(shape_lines) + "\n"
-    f"    os: {os_pretty}\n"
+    f"    os: {json.dumps(os_pretty, ensure_ascii=False)}\n"
     f"    stack: system-manager\n"
     f"    status: pending\n"
     f"    ssh: {h}\n"

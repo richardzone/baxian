@@ -1,6 +1,6 @@
 ---
 name: baxian-setup
-description: 面向零 Nix / system-manager / sops 经验同事的交互式向导：从克隆 baxian-starter 私有仓库开始，一步步完成初始化、接入第一台 Linux VPS、配置 DNS 与云安全组、部署 sing-box（VLESS+REALITY + Hysteria2）、冒烟测试并生成客户端配置，以及按需开启多节点或 Cloudflare 订阅/仪表盘扩展。
+description: 面向零 Nix / system-manager / sops 经验同事的交互式向导：从把 baxian-starter 公开模板复制/导入为你自己的私有仓库开始，一步步完成初始化、接入第一台 Linux VPS、配置 DNS 与云安全组、部署 sing-box（VLESS+REALITY + Hysteria2）、冒烟测试并生成客户端配置，以及按需开启多节点或 Cloudflare 订阅/仪表盘扩展。
 ---
 
 # baxian-setup —— 零门槛自建代理一键搭建向导
@@ -38,12 +38,12 @@ description: 面向零 Nix / system-manager / sops 经验同事的交互式向�
 
 1. **你的根域名**：例如 `myproxy.net`（节点默认域名为 `<节点名>.<根域名>`）
 2. **你的邮箱**：用于 Let's Encrypt ACME 证书到期通知
-3. **你想用的主用户名**：仅字母/数字/连字符，例如 `alice`（默认 `owner`）
+3. **你想用的主用户名**：以字母或下划线开头，仅字母/数字/连字符/下划线，例如 `alice`（默认 `owner`）
 4. **第一台 VPS 的 SSH 登录信息**：
-   - `user@公网IP`（例如 `ubuntu@203.0.113.10`）
+   - `user@公网IP`（例如 `ubuntu@203.0.113.10`；若 SSH 非 22 端口，顺便告知端口号用于 `--port`）
    - 本机 SSH 私钥路径（例如 `~/.ssh/id_ed25519`）
 5. **第一台节点的短名字和客户端显示名**：
-   - 短名字（仅字母数字连字符，如 `sg1`、`jp1`、`node1`）
+   - 短名字（须以字母开头，仅字母/数字/连字符/下划线，如 `sg1`、`jp1`、`node1`）
    - 客户端里看到的名字（如 `SG Node 1`）
 
 ---

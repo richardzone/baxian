@@ -84,6 +84,14 @@ if [ -z "$default_user" ]; then
   fi
 fi
 
+for _val in "$base_domain" "$acme_email" "$default_user"; do
+  case "$_val" in
+    *$'\n'*|*$'\r'*)
+      log "错误：域名、邮箱或用户名不得包含换行控制字符"
+      exit 1 ;;
+  esac
+done
+
 # 校验根域名格式（禁止 :// 协议前缀、路径或空白）
 if [ -z "$base_domain" ] || [[ "$base_domain" == *"://"* ]] || printf '%s\n' "$base_domain" | grep -Eq '[[:space:]/]'; then
   log "根域名「${base_domain}」不合法：请填纯域名（例如 myproxy.net），不要包含 :// 或空白"
