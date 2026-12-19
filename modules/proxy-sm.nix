@@ -285,9 +285,6 @@ in
       # QUIC（Hysteria2 / TUIC / naive-h3）缓冲区
       net.core.rmem_max = 16777216
       net.core.wmem_max = 16777216
-
-      net.ipv4.ip_forward = 1
-      net.ipv6.conf.all.forwarding = 1
     '';
 
     systemd.services.baxian-sysctl = {
@@ -340,6 +337,8 @@ in
 
         Restart = "on-failure";
         RestartSec = "5s";
+        # 远端 Nix 构建偶发内存吃紧时优先保住线上代理进程不被 OOM killer 杀掉
+        OOMScoreAdjust = -500;
 
         AmbientCapabilities = [ "CAP_NET_BIND_SERVICE" ];
         CapabilityBoundingSet = [ "CAP_NET_BIND_SERVICE" ];

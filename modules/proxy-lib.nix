@@ -199,6 +199,16 @@ rec {
         timestamp = true;
       };
 
+      # 代理流量显式走公网 DNS，避免 hijack-dns / resolve 探测宿主的云 VPC 内网 DNS
+      dns = {
+        servers = [{
+          tag = "public-dns";
+          type = "udp";
+          server = cfg.dnsServer;
+        }];
+        final = "public-dns";
+      };
+
       inherit inbounds;
 
       outbounds = [{ type = "direct"; tag = "direct"; }];
@@ -218,6 +228,7 @@ rec {
           { ip_cidr = [ "100.64.0.0/10" "0.0.0.0/8" "::ffff:0:0/96" ]; action = "reject"; }
         ];
         final = "direct";
+        default_domain_resolver = "public-dns";
       };
     }
     // lib.optionalAttrs (cfg.stats.enable || cfg.clashApi.enable) {

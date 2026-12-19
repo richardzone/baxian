@@ -130,6 +130,7 @@ build_on() {  # $1 构建机，其余为目标机 → 输出 "host storepath" �
   ssh -n "${ssh_opts[@]}" "$b" "rm -f ~/baxian-build-fleet.out ~/baxian-build-fleet.json ~/baxian-build-fleet.log ~/baxian-build-fleet.rc
     sudo systemctl reset-failed baxian-build-fleet 2>/dev/null || true
     sudo systemd-run --unit=baxian-build-fleet --collect --quiet \
+      --property=OOMScoreAdjust=500 \
       --uid=\$(id -u) --gid=\$(id -g) --setenv=HOME=\$HOME --working-directory=${workdir} \
       /bin/bash -c '${nixenv}
         set -o pipefail; { ${job}; } 2> \$HOME/baxian-build-fleet.log

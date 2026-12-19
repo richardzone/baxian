@@ -105,3 +105,12 @@ VPS 重装系统后 SSH host key 会变化，导致节点无法解密自己的 `
    ./scripts/deploy-fleet.sh --all
    ```
    > 内存 `< 0.85 GB` 的微型实例不要本机构建，单台部署加 `--builder <同架构大内存节点>`，或直接走 `deploy-fleet.sh`。
+
+---
+
+### 场景 6：升级上游模板、`flake.lock` 或节点下线 / 灾备
+
+详细命令见仓库根目录 `docs/runbook.md` 第 9–10 节：
+- **拉取上游 `baxian` 更新**：`git fetch upstream && git merge upstream/main` → `./scripts/check-all.sh` → 门禁 4 确认后部署。
+- **升级 `sing-box` / `nixpkgs`（更新 `flake.lock`）**：本机无 Nix 时可在目标 VPS 的 `~/baxian` 上跑 `nix flake update` 后将 `flake.lock` 拷回本机提交，再先 `--build` 确认预编译缓存与 `sing-box check` 通过后再激活。
+- **节点下线或疑似泄露**：从 `.sops.yaml` 移除该节点锚点 → `sops rotate -i secrets/secrets.sops.yaml` → 轮换共享用户凭据并部署其余节点。

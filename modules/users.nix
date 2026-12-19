@@ -7,10 +7,9 @@
 #
 # 开通新用户：
 #   1. 在下面加一个条目
-#   2. ./scripts/keygen.sh --user <名字>   生成凭据
-#   3. SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt sops secrets/secrets.sops.yaml  粘进 users 段并保存
-#   4. ./scripts/deploy.sh <主机>          部署（多台用 ./scripts/deploy-fleet.sh --all）
-#   5. ./scripts/client-config.py <名字>   生成给对方的配置
+#   2. ./scripts/keygen.sh --user <名字> --write-sops  静默生成凭据并直接加密写入 secrets/secrets.sops.yaml
+#   3. ./scripts/deploy.sh <主机>          部署（多台用 ./scripts/deploy-fleet.sh --all）
+#   4. ./scripts/client-config.py <名字>   生成给对方的配置
 #
 # 撤销用户：删掉条目 → 重新部署，凭据立即失效。
 # 临时停用（保留凭据）：enable = false;

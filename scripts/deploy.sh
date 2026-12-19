@@ -157,7 +157,7 @@ if [ ! -x /nix/var/nix/profiles/default/bin/nix ]; then
   nix_tmp=$(mktemp -d)
   trap 'rm -rf "$nix_tmp"' EXIT
   curl -fsSL https://install.determinate.systems/nix -o "$nix_tmp/nix-install.sh"
-  sh "$nix_tmp/nix-install.sh" install --no-confirm > "$nix_tmp/nix-install.log" 2>&1 \
+  sh "$nix_tmp/nix-install.sh" install --no-confirm --diagnostic-endpoint "" > "$nix_tmp/nix-install.log" 2>&1 \
     || { tail -20 "$nix_tmp/nix-install.log"; exit 1; }
   echo "Nix 装好了"
 fi
@@ -194,9 +194,17 @@ fi
 [ "$WHAT" = nix-only ] && exit 0
 
 conf=/etc/nix/nix.custom.conf
+nix_conf_changed=0
 if [ "$mem" -lt "$LOW" ] && ! sudo grep -qs '^max-jobs' "$conf"; then
   echo "内存 ${mem}M 不到 ${LOW}M，Nix 限成单任务单核（${conf}）"
   printf 'max-jobs = 1\ncores = 1\n' | sudo tee -a "$conf" >/dev/null
+  nix_conf_changed=1
+fi
+if ! sudo grep -qs '^auto-optimise-store' "$conf"; then
+  printf 'auto-optimise-store = true\nmin-free = 536870912\nmax-free = 2147483648\n' | sudo tee -a "$conf" >/dev/null
+  nix_conf_changed=1
+fi
+if [ "$nix_conf_changed" = 1 ]; then
   sudo systemctl restart nix-daemon 2>/dev/null || true
 fi
 REMOTE
@@ -290,6 +298,7 @@ start_build() {
   log "在 ${builder} 上启动构建 ${host}（systemd unit ${unit}）"
   rsh "rm -f ~/${state}.out ~/${state}.log
     sudo systemd-run --unit=${unit} --collect --quiet \
+      --property=OOMScoreAdjust=500 \
       --uid=\$(id -u) --gid=\$(id -g) --setenv=HOME=\$HOME \
       --working-directory=\$HOME/${remote_dir} \
       /bin/bash -c '${nixenv}

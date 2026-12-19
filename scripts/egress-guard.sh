@@ -31,7 +31,9 @@ case "$uid" in
   ''|*[!0-9]*) echo "baxian-egress-guard：等了 ${BAXIAN_WAIT:-10} 秒还没看到 sing-box（pid ${pid}）切到非 root 用户，不加规则" >&2; exit 1 ;;
 esac
 
-# DNS 放行任意地址的 53 端口，不读 resolv.conf（避免 resolv.conf 变更或空配置导致 fail-closed 断 DNS）。
+# 代理流量 DNS 已在 modules/proxy-lib.nix 显式指向公网 DNS（public-dns）；
+# nftables 层仍保留 53 端口放行、不读 resolv.conf，确保 Go/certmagic（ACME）在
+# Ubuntu systemd-resolved（127.0.0.53）及动态 DHCP 宿主机上不会因 fail-closed 断解析。
 rules=$(mktemp); trap 'rm -f "$rules"' EXIT
 priv4="0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 240.0.0.0/4"
 priv6="::/127, ::ffff:0:0/96, fc00::/7, fe80::/10, ff00::/8"

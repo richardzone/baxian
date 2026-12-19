@@ -29,6 +29,15 @@ in
       description = "ACME 证书通知邮箱，默认取 fleet.yaml 的 site.acme_email";
     };
 
+    dnsServer = mkOption {
+      type = types.str;
+      default = site.dns_server or "1.1.1.1";
+      description = ''
+        sing-box 代理流量解析域名使用的公网 DNS 服务器（默认 1.1.1.1）。
+        显式指定公网 DNS 可避免 hijack-dns / resolve 走宿主 /etc/resolv.conf（云 VPC 内网 DNS）。
+      '';
+    };
+
     acmeDataDir = mkOption {
       type = types.str;
       default = "/var/lib/private/sing-box/acme";

@@ -265,6 +265,36 @@ exit 0
         self.assertEqual(parsed["alice"]["1.1.1.1"], 1)
         self.assertEqual(parsed["bob"]["quic.example.invalid"], 1)
 
+    def test_architecture_and_oss_hygiene(self):
+        # 开源必需文件：LICENSE 与 GitHub Actions CI
+        self.assertTrue((ROOT / "LICENSE").is_file())
+        self.assertTrue((ROOT / ".github/workflows/ci.yml").is_file())
+        # proxy-sm.nix：不开多余的 ip_forward / IPv6 forwarding（防破 SLAAC），且给 sing-box 配 OOM 保护
+        sm_src = SRC.read_text(encoding="utf-8")
+        self.assertNotIn("ip_forward", sm_src)
+        self.assertNotIn("conf.all.forwarding", sm_src)
+        self.assertIn("OOMScoreAdjust = -500;", sm_src)
+        # proxy-lib.nix：显式公网 DNS 防 hijack-dns/resolve 探测宿主 VPC 内网 DNS
+        lib_src = (ROOT / "modules/proxy-lib.nix").read_text(encoding="utf-8")
+        self.assertIn('default_domain_resolver = "public-dns";', lib_src)
+        # deploy.sh：构建进程低优先级 OOM、Nix 磁盘自动保护、关闭 Determinate 遥测
+        dep_src = (ROOT / "scripts/deploy.sh").read_text(encoding="utf-8")
+        self.assertIn("OOMScoreAdjust=500", dep_src)
+        self.assertIn("auto-optimise-store = true", dep_src)
+        self.assertIn("--diagnostic-endpoint", dep_src)
+        # client-config.py：缺少凭据时提示 --write-sops 而非裸跑打印明文
+        cc_src = (ROOT / "scripts/client-config.py").read_text(encoding="utf-8")
+        self.assertIn("--write-sops", cc_src)
+        # keygen.sh：拒绝多行用户名和把 --write-sops 误吃成用户名
+        for bad_args in (["--user", "bob\nBAD!", "--write-sops"], ["--user", "--write-sops"]):
+            with self.subTest(args=bad_args):
+                r = subprocess.run(["/bin/bash", str(ROOT / "scripts/keygen.sh"), *bad_args], capture_output=True, text=True)
+                self.assertNotEqual(r.returncode, 0)
+        # README.md 不残留未替换占位地址
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertNotIn("<本仓库地址>", readme)
+        self.assertNotIn("<repo-url>", readme)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

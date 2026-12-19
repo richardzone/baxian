@@ -24,10 +24,11 @@ description: 面向零 Nix / system-manager / sops 经验同事的交互式向�
 ### Phase 0：检查本机环境与仓库状态（AI 自动执行）
 
 1. 运行只读检查：
-   - 确认当前目录是一个本地 git 仓库（**不需要**用户新建远程 GitHub 私有仓库，全程本地 `git commit` 即可；如果 `git remote get-url origin` 仍指向上游模板仓库（如 `baxian` / `baxian-starter`），顺手执行 `git remote remove origin` 断开上游远端即可，避免以后混淆。仅当用户主动问及远程备份时，提醒备份请放私有仓库即可）。
+   - 确认当前目录是一个本地 git 仓库（**不需要**用户新建远程 GitHub 私有仓库，全程本地 `git commit` 即可；如果 `git remote get-url origin` 仍指向上游模板仓库，顺手执行 `git remote rename origin upstream && git remote set-url --push upstream DISABLED` 改成只读上游，既防误推又方便日后拉取更新）。
+   - 检查本机 `git config user.name` 与 `user.email` 是否已设置；若未设置，先只在当前仓库内设一个本地占位身份（`git config user.name "baxian-owner" && git config user.email "owner@local.invalid"`），避免后续 `git commit` 报错。
    - 检查本机工具是否齐备：`sops`、`age-keygen`、`jq`、`openssl`、`python3`、`sing-box`、`dig`、`rsync`。
    - 检查 `fleet.yaml` 中 `site.base_domain` 是否还是 `example.com`，以及 `.sops.yaml`、`secrets/secrets.sops.yaml`、`hosts-sm/*.nix` 的现状。
-2. 若缺本机工具：给出精准的安装命令（macOS：`brew install sops age jq sing-box`），等用户装完再继续。
+2. 若缺本机工具：给出精准的安装命令（macOS：`brew install sops age jq sing-box`；Linux / WSL2：`apt install age jq dnsutils rsync` 并从 GitHub Releases 装 `sops` / `sing-box`，有 Nix 可直接 `nix develop`），等用户装完再继续。
    - 说明：`add-host.sh` 已内置纯 Python 的 `ssh-ed25519 → age1...` 零依赖推导，macOS 无需安装 `ssh-to-age`。
 
 ---
@@ -39,7 +40,7 @@ description: 面向零 Nix / system-manager / sops 经验同事的交互式向�
 1. **你的根域名**：例如 `myproxy.net`（节点域名默认为 `<节点名>.<根域名>`）
 2. **你的邮箱**：用于 Let's Encrypt ACME 证书到期通知
 3. **你想用的主用户名**：以字母或下划线开头，仅字母/数字/连字符/下划线，例如 `alice`（默认 `owner`）
-4. **你的 VPS SSH 登录信息**：
+4. **你的 VPS SSH 登录信息**（需支持 SSH 密钥登录 + 免密 `sudo`）：
    - `user@公网IP`（例如 `ubuntu@203.0.113.10`；若 SSH 非 22 端口，顺便告知端口号用于 `--port`）
    - 本机 SSH 私钥路径（例如 `~/.ssh/id_ed25519`）
 5. **节点的短名字和客户端显示名**：
@@ -58,10 +59,10 @@ description: 面向零 Nix / system-manager / sops 经验同事的交互式向�
    - 生成了本机 `admin age` 私钥（`~/.config/sops/age/keys.txt`）与 `.sops.yaml`；
    - 更新了 `fleet.yaml`、`fleet.json` 和 `modules/users.nix`；
    - 为用户生成了随机代理凭据并加密存入 `secrets/secrets.sops.yaml`（明文未落盘）。
-3. **【人工门禁 1：备份 admin age 私钥】**
+3. **【人工门禁 1：备份主钥匙与灾备清单】**
    - 明确停下并提醒用户：
-     > 请现在把 `~/.config/sops/age/keys.txt` 备份到你的密码管理器（如 1Password / Bitwarden）。
-     > 它是解开本仓库所有加密凭据的唯一主钥匙，丢了就没法再解密或生成客户端配置；备份好后回复我“已备份”。
+     > 请现在把 `~/.config/sops/age/keys.txt`（以及你的 SSH 私钥）备份到密码管理器（如 1Password / Bitwarden）。
+     > 它是解开本仓库所有加密凭据的主钥匙；另外以后搭完也可以顺手把本目录备份到你的私人网盘或私有 Git 仓库，避免换电脑丢失配置。备份好后回复我“已备份”。
 
 ---
 
@@ -138,7 +139,7 @@ description: 面向零 Nix / system-manager / sops 经验同事的交互式向�
      ./scripts/client-config.py
      ```
 3. 告诉用户客户端文件位置与导入方法：
-   - `build/<用户名>/sing-box.json`：适用于 sing-box / SFI（iOS）/ SFA（Android）/ Karing
+   - `build/<用户名>/sing-box.json`：适用于 `sing-box >= 1.12` / SFI（iOS）/ SFA（Android）/ Karing
    - `build/<用户名>/clash.yaml`：适用于 Clash Verge Rev / FlClash / Mihomo
    - `build/<用户名>/links.txt`：适用于 Shadowrocket / v2rayN 等粘贴单条节点链接导入
    - 提醒：`build/` 已被 `.gitignore` 排除，发给手机或其他设备请走 AirDrop / 端到端加密通道。

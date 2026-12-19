@@ -245,7 +245,7 @@ def enc(s):
 def get_user_creds(user, secrets):
     creds = (secrets.get("users") or {}).get(user)
     if not isinstance(creds, dict) or not creds:
-        raise ValueError(f"secrets 里没有用户 {user} 的凭据。先跑 ./scripts/keygen.sh --user {user}")
+        raise ValueError(f"secrets 里没有用户 {user} 的凭据。先跑 ./scripts/keygen.sh --user {user} --write-sops")
     return creds
 
 

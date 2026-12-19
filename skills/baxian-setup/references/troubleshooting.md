@@ -37,9 +37,18 @@
 
 ## 4. `add-host.sh` 报错「连不上，或没有免密 sudo」
 
-- 首次连接新 VPS 时，`~/.ssh/known_hosts` 里还没有它的主机指纹，`BatchMode=yes` 会直接拒绝连接。
-- 解决：手工交互式 `ssh <host>` 连一次，核对云控制台指纹并输入 `yes`，确认 `sudo -n true` 不要求输密码后再重跑 `add-host.sh`。
-- 如果重装了系统导致指纹变化：先跑 `ssh-keygen -R <真实IP或域名>` 再手工 `ssh <host>`。
+- **原因 1（最常见）**：首次连接新 VPS 时，`~/.ssh/known_hosts` 里还没有它的主机指纹，`BatchMode=yes` 会直接拒绝连接。
+  - 解决：手工交互式 `ssh [-p 端口] -i <私钥> <user@ip>` 连一次，核对云控制台指纹并输入 `yes`，确认 `sudo -n true` 不要求输密码后再重跑 `add-host.sh`。
+  - 如果重装了系统导致指纹变化：先跑 `ssh-keygen -R <真实IP或域名>` 再手工 `ssh <host>`。
+- **原因 2（极简 Debian 镜像以 `root` 登录，缺 `sudo`）**：
+  - 登录 VPS 后装一下 `sudo` 即可：`apt-get update && apt-get install -y sudo`。
+- **原因 3（非 root 账号 `sudo` 要求输密码）**：
+  - 在 VPS 上用 `sudo visudo -f /etc/sudoers.d/99-baxian-nopasswd` 写入一行：`<你的用户名> ALL=(ALL) NOPASSWD:ALL`。
+
+## 4.5. 导入 `sing-box.json` 报 DNS 字段格式错误
+
+- `client-config.py` 生成的 `sing-box.json` 使用 **`sing-box >= 1.12`** 的新 DNS 语法（`type: "https"` + `default_domain_resolver`）。
+- 解决：把手机/电脑上的 `sing-box` 客户端升级到 `1.12+`（或改用 `clash.yaml` / `links.txt`）。
 
 ## 5. `deploy.sh` 报错「还没有被 git 跟踪」或「fleet.json 和 fleet.yaml 不一致」
 

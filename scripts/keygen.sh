@@ -21,8 +21,12 @@ only_host=""
 write_sops=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --user) [ $# -ge 2 ] || err "--user 需要提供用户名"; only_user="$2"; shift 2 ;;
-    --host) [ $# -ge 2 ] || err "--host 需要提供主机名"; only_host="$2"; shift 2 ;;
+    --user)
+      [ $# -ge 2 ] && [ -n "$2" ] && [[ "$2" != -* ]] || err "--user 需要提供合法用户名"
+      only_user="$2"; shift 2 ;;
+    --host)
+      [ $# -ge 2 ] && [ -n "$2" ] && [[ "$2" != -* ]] || err "--host 需要提供合法主机名"
+      only_host="$2"; shift 2 ;;
     --write-sops) write_sops=1; shift ;;
     -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
     *) err "未知参数: $1" ;;
@@ -31,7 +35,7 @@ done
 
 if [ "$write_sops" = 1 ]; then
   [ -n "$only_user" ] && [ -z "$only_host" ] || err "--write-sops 必须与 --user <用户名> 搭配使用（节点密钥请用 ./scripts/add-host.sh）"
-  printf '%s\n' "$only_user" | grep -Eq '^[A-Za-z_][A-Za-z0-9_-]*$' \
+  [[ "$only_user" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]] \
     || err "用户名「${only_user}」不合法：必须以字母或下划线开头，仅含字母、数字、下划线、连字符"
   command -v sops >/dev/null 2>&1 || err "找不到 sops"
   command -v python3 >/dev/null 2>&1 || err "找不到 python3"
@@ -204,7 +208,8 @@ cat >&2 <<'EOF'
 
 ────────────────────────────────────────────────────────
 下一步：
-  1. 新增用户：运行 `sops secrets/secrets.sops.yaml`，把 users 段粘进去并保存（自动加密）
+  1. 新增用户（推荐零明文）：运行 `./scripts/keygen.sh --user <用户名> --write-sops` 直接静默加密写入 `secrets/secrets.sops.yaml`
+     （或在本机终端手工运行 `sops secrets/secrets.sops.yaml` 粘进 users 段并保存）
   2. 新增节点：推荐直接使用 `./scripts/add-host.sh`，会自动生成并加密 `secrets/hosts/<host>.sops.yaml`
   3. 确认已加密：`head secrets/secrets.sops.yaml` 必须看到 ENC[...] 后才可 git add
 EOF

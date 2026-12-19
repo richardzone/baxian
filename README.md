@@ -2,10 +2,10 @@
 
 [中文](#中文) | [English](#english)
 
-> **用一台普通海外云服务器，10 分钟搭一个只属于你自己的稳定代理。**
+> **用一台普通海外云服务器，15 分钟搭一个只属于你自己的稳定代理。**
 > 不需要懂 Linux 运维、Nix 或各种网络术语——复制下面一句话发给 AI 助手（Claude Code / Codex / Antigravity），它会一步步带你搞定。
 >
-> **Turn one affordable overseas cloud server into your own private, reliable proxy in ~10 minutes.**
+> **Turn one affordable overseas cloud server into your own private, reliable proxy in ~15 minutes.**
 > No Linux ops or networking background needed—just paste one prompt into Claude Code, Codex, or Antigravity, and the AI walks you through every step.
 
 ---
@@ -15,14 +15,16 @@
 
 ### 1. 你只需要准备三样东西
 
-1. **一台海外云服务器（VPS）**：最普通的 1 核 1G 内存就够用（推荐 Ubuntu 或 Debian，Oracle Linux 也支持），只要能用 SSH 密钥登上去就行。
+1. **一台海外云服务器（VPS）**：最普通的 1 核 1G 内存就够用（推荐 Ubuntu 或 Debian，Oracle Linux 也支持），需支持 **SSH 密钥登录**与**免密 `sudo`**（一般云厂商默认账号都已配好，Debian `root` 缺 `sudo` 或非 root 需密码时排查手册有 1 行命令搞定）。
 2. **一个自己的域名**：任意域名商买的都可以，后面只需要在域名后台加 2 条解析记录。
-3. **本机装 4 个免费小工具**（macOS 终端运行这一行即可；忘了装 AI 也会提醒你）：
-   ```bash
-   brew install sops age jq sing-box
-   ```
+3. **本机装 4 个免费小工具**（忘了装 AI 也会提醒你）：
+   - **macOS**：终端运行这一行即可：
+     ```bash
+     brew install sops age jq sing-box
+     ```
+   - **Linux / Windows（请用 WSL2 Ubuntu）**：安装 `age jq dnsutils rsync`（`apt` 可直接装），并从 GitHub Releases 下载 `sops` 与 `sing-box` 放入 `PATH`（如果你本机已有 Nix，直接 `nix develop` 一键备齐）。
 
-> **零门槛起步**：不需要懂 Nix，不需要建 GitHub 私有仓库，也不需要折腾 Cloudflare 账号——全程在你自己电脑上操作，搭完就能直接在手机和电脑上用。
+> **零门槛起步**：不需要懂 Nix，不需要建 GitHub 私有仓库，也不需要折腾 Cloudflare 账号——全程在你自己电脑上操作（首次构建约需 15–20 分钟，其中在 1G VPS 上首次求值需等几分钟），搭完就能直接在手机和电脑上用。
 
 ---
 
@@ -30,11 +32,11 @@
 
 #### 还没下载代码：直接复制这句话发给 AI（最省事）
 
-把 `<本仓库地址>` 换成当前页面网址，发给 Claude Code / Codex / Antigravity：
+直接复制下面这段话发给 Claude Code / Codex / Antigravity：
 
 ```text
-帮我用 <本仓库地址> 搭建一台属于我自己的代理节点：
-1. 先把它 git clone 到本地一个新目录（例如 ~/my-baxian），进入该目录并执行 git remote remove origin（纯本地使用，不需要建远程仓库）；
+帮我用 https://github.com/richardzone/baxian 搭建一台属于我自己的代理节点：
+1. 先把它 git clone 到本地一个新目录（例如 ~/my-baxian），进入该目录，把上游远端改成只读（git remote rename origin upstream && git remote set-url --push upstream DISABLED），纯本地使用、不需要建远程私有仓库；
 2. 直接读取该目录下的 AGENTS.md 和 skills/baxian-setup/SKILL.md，后续所有命令都在该目录内执行；
 3. 默认按单节点流程一步步带我完成，用大白话沟通，只问我最少的必填信息，不要提前问多节点或 Cloudflare 扩展；
 4. 遇到需要我备份钥匙、加域名解析、开云服务器端口或部署到服务器时，停下来讲清楚怎么点、等我确认再继续；
@@ -45,7 +47,7 @@ AI 会自动帮你把繁琐的命令都跑完；碰到需要你自己动手的�
 
 #### 搭完之后：打开 `~/my-baxian`，平时一句话就能管
 
-仓库内置了 4 个 AI 小助手（Claude Code、Codex、Antigravity、Cursor 打开目录都会自动识别），以后需要啥直接说人话就行：
+仓库内置了 4 个 AI 小助手（Claude Code、Codex、Antigravity 打开目录都会自动发现 Skills；Cursor 会读取 `AGENTS.md`），以后需要啥直接说人话就行：
 
 | 想做什么 | 直接这样跟 AI 说（或输入指令） |
 |---|---|
@@ -60,10 +62,10 @@ AI 会自动帮你把繁琐的命令都跑完；碰到需要你自己动手的�
 
 部署完成并测通后，AI 会在你电脑的 `build/<你的名字>/` 文件夹里生成现成的配置文件，直接导入你常用的客户端就行：
 
-- **手机（iPhone / Android）**：导入 `sing-box.json`（推荐 `sing-box` / `Karing`）或直接复制 `links.txt` 里的链接导入 `Shadowrocket（小火箭）`。
-- **电脑（Mac / Windows）**：导入 `clash.yaml`（`Clash Verge Rev` / `FlClash`）或 `sing-box.json`。
+- **手机（iPhone / Android）**：导入 `sing-box.json`（推荐 `sing-box >= 1.12` / `Karing`）或直接复制 `links.txt` 里的链接导入 `Shadowrocket（小火箭）`。
+- **电脑（Mac / Windows）**：导入 `clash.yaml`（`Clash Verge Rev` / `FlClash`）或 `sing-box.json`（`sing-box >= 1.12`）。
 
-> 隐私放心：你的密码、钥匙和配置文件都只存在你自己电脑和服务器上，AI 不会把任何密码或配置内容打印进聊天记录。
+> 隐私放心：你的密码、钥匙和配置文件都只存在你自己电脑和服务器上，AI 不会把任何密码或配置内容打印进聊天记录。建议把主钥匙 `~/.config/sops/age/keys.txt` 和 SSH 私钥一起存进密码管理器；以后想跨设备备份配置目录，也可按需推到你自己的私有 Git 仓库。
 
 ---
 
@@ -82,15 +84,17 @@ AI 会自动帮你把繁琐的命令都跑完；碰到需要你自己动手的�
 <summary><b>不想用 AI？点这里看纯手动操作步骤（7 步）</b></summary>
 
 ```bash
-# 0. 下载到本地并断开模板远端（纯本地使用，无需建远程仓库）
-git clone <本仓库地址> my-baxian && cd my-baxian
-git remote remove origin
+# 0. 下载到本地并把模板远端改为只读 upstream（纯本地使用，日后也方便拉上游更新）
+git clone https://github.com/richardzone/baxian my-baxian && cd my-baxian
+git remote rename origin upstream
+git remote set-url --push upstream DISABLED
 
 # 1. 初始化你的域名、邮箱、用户名和加密钥匙
 ./scripts/init.sh --domain yourdomain.com --email you@yourdomain.com --user alice
-# ⚠️ 请立刻把 ~/.config/sops/age/keys.txt 备份到你的密码管理器（如 1Password / Bitwarden）
+# ⚠️ 请立刻把 ~/.config/sops/age/keys.txt 和你的 SSH 私钥备份到密码管理器（如 1Password / Bitwarden）
 
-# 2. 接入你的云服务器（自动装好运行环境并生成加密密钥）
+# 2. 首次连一次 VPS 信任指纹并确认免密 sudo，再接入云服务器
+ssh -i ~/.ssh/id_ed25519 ubuntu@203.0.113.10 'sudo -n true'
 ./scripts/add-host.sh node1 --ssh ubuntu@203.0.113.10 --key ~/.ssh/id_ed25519 --tag "SG Node 1"
 
 # 3. 按脚本提示去域名后台加 2 条解析（如果用 Cloudflare，记得选「仅 DNS / 灰云」）：
@@ -98,9 +102,9 @@ git remote remove origin
 #    CNAME  _acme-challenge.node1.yourdomain.com -> <脚本提示的地址>.auth.acme-dns.io
 #    并在云服务器安全组放行 TCP 443 和 UDP 30000-30030
 
-# 4. 本地自检并保存记录
-git add -A
+# 4. 本地自检、暂存并保存记录
 ./scripts/check-all.sh
+git add .sops.yaml fleet.yaml fleet.json modules/users.nix hosts-sm/ secrets/
 git commit -m "chore: init site and add node1"
 
 # 5. 构建并部署到服务器
@@ -110,8 +114,9 @@ git commit -m "chore: init site and add node1"
 # 6. 自动连通性测试（确认代理真的通了）
 ./scripts/smoke-test.sh node1
 
-# 7. 把 fleet.yaml 里 node1 的 status 改成 live，同步并生成客户端文件
+# 7. 把 fleet.yaml 里 node1 的 status 改成 live，同步提交并生成客户端文件
 python3 scripts/fleet_yaml.py --write-json
+git add fleet.yaml fleet.json && git commit -m "chore: mark node1 live"
 ./scripts/client-config.py
 # 去 build/<你的名字>/ 拿文件导入客户端即可
 ```
@@ -147,14 +152,16 @@ python3 scripts/fleet_yaml.py --write-json
 
 ### 1. What You Need (Just 3 Things)
 
-1. **One overseas cloud server (VPS)**: a basic 1 vCPU / 1 GB RAM Linux server is plenty (Ubuntu or Debian recommended; Oracle Linux also works), as long as you can log in with an SSH key.
+1. **One overseas cloud server (VPS)**: a basic 1 vCPU / 1 GB RAM Linux server is plenty (Ubuntu or Debian recommended; Oracle Linux also works), with **SSH key login** and **passwordless `sudo`** (default on most cloud images; see Troubleshooting if minimal Debian lacks `sudo`).
 2. **One domain name you own**: from any domain registrar—you will only add 2 DNS records later.
-3. **4 free CLI tools on your computer** (one line on macOS; the AI will check and remind you if anything is missing):
-   ```bash
-   brew install sops age jq sing-box
-   ```
+3. **4 free CLI tools on your computer** (the AI checks and reminds you if anything is missing):
+   - **macOS**:
+     ```bash
+     brew install sops age jq sing-box
+     ```
+   - **Linux / Windows (use WSL2 Ubuntu)**: install `age jq dnsutils rsync` via `apt`, plus `sops` and `sing-box` from their GitHub Releases (or simply run `nix develop` if you already have Nix).
 
-> **Zero extra setup**: you do not need to know Nix, create a private GitHub repo, or set up a Cloudflare account. Everything runs locally on your machine, and once deployed you get ready-to-import config files for your phone and laptop.
+> **Zero extra setup**: you do not need to know Nix, create a private GitHub repo, or set up a Cloudflare account. Everything runs locally (first-time setup takes ~15–20 minutes including the initial build on a 1 GB VPS), and once deployed you get ready-to-import config files for your phone and laptop.
 
 ---
 
@@ -162,13 +169,13 @@ python3 scripts/fleet_yaml.py --write-json
 
 #### Haven't downloaded the repo yet? Paste this directly into your AI (easiest)
 
-Replace `<repo-url>` with this repository's URL and send it to Claude Code, Codex, or Antigravity:
+Copy and send directly to Claude Code, Codex, or Antigravity:
 
 ```text
-Help me set up my own personal proxy server using <repo-url>:
-1. Clone it into a new local folder (e.g. ~/my-baxian), cd into it, and run `git remote remove origin` (local-only, no remote Git repo needed);
+Help me set up my own personal proxy server using https://github.com/richardzone/baxian:
+1. Clone it into a new local folder (e.g. ~/my-baxian), cd into it, and rename the remote to read-only upstream (`git remote rename origin upstream && git remote set-url --push upstream DISABLED`)—local-only workflow, no private GitHub repo needed;
 2. Read AGENTS.md and skills/baxian-setup/SKILL.md in that folder directly, and run all commands inside that folder;
-3. Follow the single-node workflow in plain, beginner-friendly language and only ask for the minimum required info (skip multi-node and Cloudflare add-ons for now);
+3. Guide me in English using plain, beginner-friendly language and follow the single-node workflow, asking only for the minimum required info (skip multi-node and Cloudflare add-ons for now);
 4. Stop and explain clearly before key backup, DNS setup, cloud firewall ports, or any remote write/deployment to my server, and wait for my confirmation;
 5. Never print private keys, plaintext passwords, generated client config contents, or tokenized subscription URLs in chat.
 ```
@@ -177,7 +184,7 @@ The AI handles all the complex commands for you. Whenever a step needs you to cl
 
 #### After setup: open `~/my-baxian` and manage everything in plain English
 
-This repo includes 4 built-in AI skills (auto-discovered by Claude Code, Codex, Antigravity, and Cursor):
+This repo includes 4 built-in AI skills (auto-discovered by Claude Code, Codex, and Antigravity; Cursor uses `AGENTS.md`):
 
 | What You Want to Do | Just Ask Your AI (or Run the Skill) |
 |---|---|
@@ -192,10 +199,10 @@ This repo includes 4 built-in AI skills (auto-discovered by Claude Code, Codex, 
 
 After deployment and an automatic connection check, your ready-to-use files are saved locally in `build/<your-name>/`:
 
-- **Phone (iOS / Android)**: import `sing-box.json` (`sing-box` / `Karing`), or copy the links in `links.txt` into `Shadowrocket`.
-- **Laptop (macOS / Windows)**: import `clash.yaml` (`Clash Verge Rev` / `FlClash`) or `sing-box.json`.
+- **Phone (iOS / Android)**: import `sing-box.json` (`sing-box >= 1.12` / `Karing`), or copy the links in `links.txt` into `Shadowrocket`.
+- **Laptop (macOS / Windows)**: import `clash.yaml` (`Clash Verge Rev` / `FlClash`) or `sing-box.json` (`sing-box >= 1.12`).
 
-> Your passwords and keys stay strictly on your own computer and server—never printed in AI chat logs.
+> Your passwords and keys stay strictly on your own computer and server—never printed in AI chat logs. Back up both `~/.config/sops/age/keys.txt` and your SSH private key in a password manager (and optionally push your local folder to a private Git repo for disaster recovery).
 
 ---
 
@@ -214,15 +221,17 @@ After deployment and an automatic connection check, your ready-to-use files are 
 <summary><b>Prefer doing it manually without AI? (7 commands)</b></summary>
 
 ```bash
-# 0. Clone locally and disconnect the template remote
-git clone <repo-url> my-baxian && cd my-baxian
-git remote remove origin
+# 0. Clone locally and set the template remote to read-only upstream
+git clone https://github.com/richardzone/baxian my-baxian && cd my-baxian
+git remote rename origin upstream
+git remote set-url --push upstream DISABLED
 
 # 1. Initialize your domain, email, username, and encrypted secrets
 ./scripts/init.sh --domain yourdomain.com --email you@yourdomain.com --user alice
-# ⚠️ Back up ~/.config/sops/age/keys.txt to your password manager right away!
+# ⚠️ Back up ~/.config/sops/age/keys.txt and your SSH private key to your password manager right away!
 
-# 2. Onboard your VPS
+# 2. Trust your VPS SSH fingerprint once & verify passwordless sudo, then onboard
+ssh -i ~/.ssh/id_ed25519 ubuntu@203.0.113.10 'sudo -n true'
 ./scripts/add-host.sh node1 --ssh ubuntu@203.0.113.10 --key ~/.ssh/id_ed25519 --tag "SG Node 1"
 
 # 3. Add the 2 DNS records printed by the script (grey cloud / DNS Only on Cloudflare):
@@ -230,9 +239,9 @@ git remote remove origin
 #    CNAME  _acme-challenge.node1.yourdomain.com -> <subdomain>.auth.acme-dns.io
 #    And open TCP 443 + UDP 30000-30030 in your cloud security group / firewall.
 
-# 4. Run offline self-checks and commit locally
-git add -A
+# 4. Run offline self-checks, stage, and commit locally
 ./scripts/check-all.sh
+git add .sops.yaml fleet.yaml fleet.json modules/users.nix hosts-sm/ secrets/
 git commit -m "chore: init site and add node1"
 
 # 5. Build first, then deploy
@@ -242,8 +251,9 @@ git commit -m "chore: init site and add node1"
 # 6. Run end-to-end smoke test
 ./scripts/smoke-test.sh node1
 
-# 7. Set node1 status: live in fleet.yaml, sync fleet.json, and generate client configs
+# 7. Set node1 status: live in fleet.yaml, sync & commit, and generate client configs
 python3 scripts/fleet_yaml.py --write-json
+git add fleet.yaml fleet.json && git commit -m "chore: mark node1 live"
 ./scripts/client-config.py
 # Import the generated files from build/<your-name>/
 ```
@@ -264,4 +274,4 @@ python3 scripts/fleet_yaml.py --write-json
 
 </details>
 
-- **Guides & References**: [AI Setup Skill](skills/baxian-setup/SKILL.md) · [DNS & Cloud Firewall Guide](skills/baxian-setup/references/dns-and-firewall.md) · [Troubleshooting](skills/baxian-setup/references/troubleshooting.md) · [Optional Cloudflare Extensions](skills/baxian-setup/references/cloudflare-extensions.md) · [Operations Runbook](docs/runbook.md)
+- **Guides & References (Chinese — your AI assistant will still guide you in English)**: [AI Setup Skill](skills/baxian-setup/SKILL.md) · [DNS & Cloud Firewall Guide](skills/baxian-setup/references/dns-and-firewall.md) · [Troubleshooting](skills/baxian-setup/references/troubleshooting.md) · [Optional Cloudflare Extensions](skills/baxian-setup/references/cloudflare-extensions.md) · [Operations Runbook](docs/runbook.md)
