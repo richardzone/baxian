@@ -99,7 +99,7 @@ in
     };
 
     environment.etc."baxian/security.json".text = builtins.toJSON {
-      baseline = "baxian-starter-security-v1";
+      baseline = "baxian-security-v1";
       mitigations = {
         blockAlgifAead = cfg.blockAlgifAead;
         pkexecNoSetuid = cfg.pkexecNoSetuid;

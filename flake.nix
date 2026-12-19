@@ -1,5 +1,5 @@
 {
-  description = "baxian-starter — Nix system-manager + sing-box 自建代理节点模板";
+  description = "baxian — Nix system-manager + sing-box 自建代理节点模板";
 
   inputs = {
     # 用 unstable 而非 stable：sing-box 迭代快，协议侧希望跟得上上游。
@@ -66,7 +66,7 @@
               python3
             ];
             shellHook = ''
-              echo "baxian-starter devshell"
+              echo "baxian devshell"
               echo "  初始化：./scripts/init.sh"
               echo "  加节点：./scripts/add-host.sh <host> --ssh user@ip --key ~/.ssh/id_ed25519"
               echo "  部署：  ./scripts/deploy.sh <host>（多台：./scripts/deploy-fleet.sh --all）"

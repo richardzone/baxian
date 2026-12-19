@@ -1,6 +1,6 @@
 # AGENTS.md —— 给在本仓库协作的 AI Agent
 
-本仓库是基于 `baxian-starter` 的个人自建代理节点仓库：用 Nix `system-manager` 在现有 Linux VPS 上声明式管理 `sing-box`（VLESS+REALITY + Hysteria2 端口跳跃），用 `sops + age` 按主机隔离加密密钥。
+本仓库是基于 `baxian` 的个人自建代理节点仓库：用 Nix `system-manager` 在现有 Linux VPS 上声明式管理 `sing-box`（VLESS+REALITY + Hysteria2 端口跳跃），用 `sops + age` 按主机隔离加密密钥。
 请全程使用简体中文与用户沟通，**默认按单节点、纯本地 git 工作流推进**（不要求用户建远程私有仓库）。按用户意图优先调用内置 Skills（已通过 `.agents/skills/` 与 `.claude/skills/` 自动发现）：
 
 | 用户意图 | 优先调用的 Skill |

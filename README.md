@@ -1,4 +1,4 @@
-# baxian-starter
+# baxian
 
 [中文](#中文) | [English](#english)
 

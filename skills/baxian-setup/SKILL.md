@@ -24,7 +24,7 @@ description: 面向零 Nix / system-manager / sops 经验同事的交互式向�
 ### Phase 0：检查本机环境与仓库状态（AI 自动执行）
 
 1. 运行只读检查：
-   - 确认当前目录是一个本地 git 仓库（**不需要**用户新建远程 GitHub 私有仓库，全程本地 `git commit` 即可；如果 `git remote get-url origin` 仍指向上游模板 `baxian-starter`，顺手执行 `git remote remove origin` 断开上游远端即可，避免以后混淆。仅当用户主动问及远程备份时，提醒备份请放私有仓库即可）。
+   - 确认当前目录是一个本地 git 仓库（**不需要**用户新建远程 GitHub 私有仓库，全程本地 `git commit` 即可；如果 `git remote get-url origin` 仍指向上游模板仓库（如 `baxian` / `baxian-starter`），顺手执行 `git remote remove origin` 断开上游远端即可，避免以后混淆。仅当用户主动问及远程备份时，提醒备份请放私有仓库即可）。
    - 检查本机工具是否齐备：`sops`、`age-keygen`、`jq`、`openssl`、`python3`、`sing-box`、`dig`、`rsync`。
    - 检查 `fleet.yaml` 中 `site.base_domain` 是否还是 `example.com`，以及 `.sops.yaml`、`secrets/secrets.sops.yaml`、`hosts-sm/*.nix` 的现状。
 2. 若缺本机工具：给出精准的安装命令（macOS：`brew install sops age jq sing-box`），等用户装完再继续。

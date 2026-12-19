@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# 初始化 baxian-starter 仓库（幂等，支持交互式与非交互式参数）。
+# 初始化 baxian 仓库（幂等，支持交互式与非交互式参数）。
 #
 #   ./scripts/init.sh --domain myproxy.net --email me@myproxy.net --user alice
 #   ./scripts/init.sh                          # 交互式引导输入
