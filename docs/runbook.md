@@ -179,8 +179,12 @@ ssh node1 'sudo journalctl -u sing-box -b | grep baxian-egress-guard'
 
 - **节点退役或疑似被入侵**：
   1. 由于所有节点共享 `secrets/secrets.sops.yaml`，如果某台节点不再信任，必须先从 `.sops.yaml` 删掉该节点对应的 `age` 锚点和规则；
-  2. 执行 `SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt sops rotate -i secrets/secrets.sops.yaml` 轮换数据密钥并移除该节点收件人；
+  2. 先同步移除收件人，再轮换数据密钥（缺第一步时 `sops rotate -i` 不会自动移除旧收件人！）：
+     ```bash
+     SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt sops updatekeys -y secrets/secrets.sops.yaml
+     SOPS_AGE_KEY_FILE=~/.config/sops/age/keys.txt sops rotate -i secrets/secrets.sops.yaml
+     ```
   3. 轮换仍在使用的用户凭据（避免旧节点留存的 UUID/密码连向其他存活节点），删除 `hosts-sm/<host>.nix`、`secrets/hosts/<host>.sops.yaml` 与 `fleet.yaml` 中该节点条目，同步 `fleet.json` 后部署其余节点并重新生成客户端配置。
 - **不慎丢失 `~/.config/sops/age/keys.txt`（但仍有 SSH 私钥可登录存活 VPS）**：
   - 只要至少还有一台线上节点可 SSH 登录，就能从该节点的 `/etc/ssh/ssh_host_ed25519_key` 派生节点自己的 age 私钥解开 `secrets/secrets.sops.yaml` 与该机 `secrets/hosts/<host>.sops.yaml`；
-  - 生成新的本地 admin age 密钥（`age-keygen -o ~/.config/sops/age/keys.txt && chmod 600 ~/.config/sops/age/keys.txt`），更新 `.sops.yaml` 中的 `&admin` 公钥后对所有密文重加密并备份新钥匙。
+  - 生成新的本地 admin age 密钥（`age-keygen -o ~/.config/sops/age/keys.txt && chmod 600 ~/.config/sops/age/keys.txt`），更新 `.sops.yaml` 中的 `&admin` 公钥后对所有密文执行 `sops updatekeys -y` 与 `sops rotate -i` 并备份新钥匙。

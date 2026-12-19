@@ -33,10 +33,13 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-if [ "$write_sops" = 1 ]; then
-  [ -n "$only_user" ] && [ -z "$only_host" ] || err "--write-sops 必须与 --user <用户名> 搭配使用（节点密钥请用 ./scripts/add-host.sh）"
+if [ -n "$only_user" ]; then
   [[ "$only_user" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]] \
     || err "用户名「${only_user}」不合法：必须以字母或下划线开头，仅含字母、数字、下划线、连字符"
+fi
+
+if [ "$write_sops" = 1 ]; then
+  [ -n "$only_user" ] && [ -z "$only_host" ] || err "--write-sops 必须与 --user <用户名> 搭配使用（节点密钥请用 ./scripts/add-host.sh）"
   command -v sops >/dev/null 2>&1 || err "找不到 sops"
   command -v python3 >/dev/null 2>&1 || err "找不到 python3"
   cd "$REPO_ROOT"
