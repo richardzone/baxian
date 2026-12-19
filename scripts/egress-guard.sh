@@ -12,7 +12,7 @@ set -euo pipefail
 # 老 systemd（如 OL8 的 239）不保证给 ExecStartPost 传 MAINPID：没有就问宿主 systemctl
 pid="${MAINPID:-}"
 if [ -z "$pid" ]; then
-  sc=$(PATH="/usr/bin:/bin:${PATH}" command -v systemctl || true)
+  sc=$(command -v systemctl 2>/dev/null || PATH="/usr/bin:/bin" command -v systemctl 2>/dev/null || true)
   [ -z "$sc" ] || pid=$("$sc" show -p MainPID --value sing-box.service 2>/dev/null || true)
 fi
 case "$pid" in ''|0|*[!0-9]*) echo "baxian-egress-guard：拿不到 sing-box 的主进程 PID" >&2; exit 1 ;; esac
