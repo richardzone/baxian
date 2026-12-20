@@ -7,7 +7,7 @@
 #   scripts/add-host.sh          新节点默认域名（<host>.<site.base_domain>）
 #   scripts/client-config.py     status: live 的才进订阅；默认用户取 site.default_user
 #   scripts/deploy-fleet.sh      --all = status: live 的机器；自动挑或读取 planner / builder
-#   scripts/smoke-test.sh        域名、默认用户
+#   scripts/smoke-test.sh        域名/IP、默认用户
 #   scripts/audit-log.py         SSH 别名与节点列表
 #   scripts/traffic-report.py    SSH 别名与节点列表
 #   scripts/publish-*.sh         可选 Cloudflare 订阅 / 仪表盘配置（全部从 site.* 读取，零硬编码）
@@ -33,12 +33,12 @@
 
 updated: 2026-01-01
 
-# ── 站点全局配置（运行 ./scripts/init.sh 自动填入必填三项）────────
+# ── 站点全局配置（运行 ./scripts/init.sh 自动填入）────────────────
 site:
-  # 必填三项（单节点起步只需填这三项）：
-  base_domain: example.com          # 你的根域名，新节点默认域名 <host>.<base_domain>
+  # 基础三项（无域名纯 IP 模式仅 default_user 必填，base_domain 与 acme_email 留空 ""）：
+  base_domain: example.com          # 你的根域名（纯 IP 模式为 ""），有域名时节点默认 <host>.<base_domain>
   default_user: owner               # 主代理用户名（需与 modules/users.nix 一致）
-  acme_email: you@example.com       # ACME 证书通知邮箱（Let's Encrypt）
+  acme_email: you@example.com       # ACME 证书通知邮箱（纯 IP 模式为 ""）
 
   # 可选扩展 1：Cloudflare 订阅 Worker（不用就留空，本地 build/<user>/ 文件照样可用）
   sub_domain: ""                    # 例：sub.example.com

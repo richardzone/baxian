@@ -21,8 +21,8 @@ description: 管理 baxian 代理用户与客户端配置：新增亲友/临时�
 
 1. **向用户确认最少信息**：
    - 用户名（须以字母或下划线开头，仅字母/数字/下划线/连字符，如 `bob`）
-   - 可选：到期提醒日期（`YYYY-MM-DD`，默认不填；**务必告知用户：`expires` 仅作记录与提醒，不会自动断连**，到期后需按「场景 2」把该用户设为 `enable = false;` 并重新部署才会生效）、备注（`note`）、是否需要独立端口（`dedicatedInbound`，绝大多数人填 `false` 即可）
-2. **编辑 `modules/users.nix`**，在 `baxian.proxy.users = { ... };` 内追加该用户块（参考仓库里主用户的写法，默认开启 `[ "reality" "hysteria2" ]`）：
+   - 可选：到期提醒日期（`YYYY-MM-DD`，默认不填；**务必告知用户：`expires` 仅作记录与提醒，不会自动断连**，到期后需按「场景 2」把该用户设为 `enable = false;` 并重新部署才会生效）、备注（`note`）、是否需要独立端口（`dedicatedInbound`，绝大多数人填 `false` 即可；**注意：`dedicatedInbound = true` 依赖域名 + Hysteria2，无域名纯 IP 节点不可开启**）
+2. **编辑 `modules/users.nix`**，在 `baxian.proxy.users = { ... };` 内追加该用户块（默认开启 `[ "reality" "hysteria2" ]`：**无域名纯 IP 节点仅 `reality` 生效，因此 `protocols` 必须包含 `"reality"`**；保留 `"hysteria2"` 可在日后升级域名时自动生效）：
    ```nix
    bob = {
      protocols = [ "reality" "hysteria2" ];

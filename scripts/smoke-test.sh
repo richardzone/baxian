@@ -42,36 +42,71 @@ tmp=$(mktemp -d)
 # shellcheck disable=SC2329
 cleanup() { [ -n "${sb_pid:-}" ] && kill "$sb_pid" 2>/dev/null || true; rm -rf "$tmp"; }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 port="${SMOKE_PORT:-17893}"
 fail=0
 
-command -v dig >/dev/null 2>&1 || { echo "缺少 dig 命令，无法查询 ${host} 的 A 记录" >&2; exit 1; }
-domain=$(python3 scripts/fleet_yaml.py --get "$host" domain) || { echo "fleet.yaml 里没有 ${host} 的 domain" >&2; exit 1; }
-resolve_a() {
-  local ip=""
-  ip=$(dig +short +time=3 +tries=1 "$1" A @1.1.1.1 2>/dev/null | grep -E '^[0-9.]+$' | tail -1 || true)
-  [ -n "$ip" ] || ip=$(dig +short +time=3 +tries=1 "$1" A @8.8.8.8 2>/dev/null | grep -E '^[0-9.]+$' | tail -1 || true)
-  [ -n "$ip" ] || ip=$(dig +short +time=3 +tries=1 "$1" A 2>/dev/null | grep -E '^[0-9.]+$' | tail -1 || true)
+domain=$(python3 scripts/fleet_yaml.py --get "$host" domain 2>/dev/null || true)
+host_ip=$(python3 scripts/fleet_yaml.py --get "$host" ip 2>/dev/null || true)
+server="${domain:-$host_ip}"
+[ -n "$server" ] || { echo "fleet.yaml 里 ${host} 既没有 domain 也没有 ip" >&2; exit 1; }
+
+ip_meta=$(python3 - "$server" <<'PY'
+import ipaddress, sys
+raw = sys.argv[1].strip()
+if raw.startswith("[") and raw.endswith("]"):
+    raw = raw[1:-1]
+try:
+    addr = ipaddress.ip_address(raw)
+    print(f"1\t{addr.version}\t{addr}")
+except ValueError:
+    print("0\t0\t")
+PY
+)
+IFS=$'\t' read -r is_ip ip_ver want_ip <<<"$ip_meta"
+
+resolve_dns() {
+  local ip="" qtype="$2" pat="$3"
+  ip=$(dig +short +time=3 +tries=1 "$1" "$qtype" @1.1.1.1 2>/dev/null | grep -E "$pat" | tail -1 || true)
+  [ -n "$ip" ] || ip=$(dig +short +time=3 +tries=1 "$1" "$qtype" @8.8.8.8 2>/dev/null | grep -E "$pat" | tail -1 || true)
+  [ -n "$ip" ] || ip=$(dig +short +time=3 +tries=1 "$1" "$qtype" 2>/dev/null | grep -E "$pat" | tail -1 || true)
   printf '%s' "$ip"
 }
-want_ip=$(resolve_a "$domain")
-[ -n "$want_ip" ] || { echo "解析不到 ${domain} 的 A 记录：请先在 DNS 控制台配置灰云（DNS Only）A 记录" >&2; exit 1; }
-case "$want_ip" in
-  198.18.*|198.19.*)
-    echo "错误：${domain} 解析到 Fake-IP（${want_ip}，198.18.0.0/15），疑似被本机代理软件劫持 DNS；请先关闭 Fake-IP / 代理或确保 1.1.1.1 可直连后重试" >&2
-    exit 1 ;;
-esac
-echo "节点 ${host}（${domain} → ${want_ip}）"
+
+if [ "$is_ip" = 1 ]; then
+  server="$want_ip"
+  echo "节点 ${host}（纯 IP 直连 → ${want_ip}）"
+else
+  command -v dig >/dev/null 2>&1 || { echo "缺少 dig 命令，无法查询 ${host} 的 DNS 记录" >&2; exit 1; }
+  want_ip=$(resolve_dns "$server" A '^[0-9]+(\.[0-9]+){3}$')
+  if [ -n "$want_ip" ]; then
+    ip_ver=4
+  else
+    want_ip=$(resolve_dns "$server" AAAA '^[0-9a-fA-F:]+$')
+    [ -n "$want_ip" ] && ip_ver=6
+  fi
+  [ -n "$want_ip" ] || { echo "解析不到 ${server} 的 A / AAAA 记录：请先在 DNS 控制台配置灰云（DNS Only）记录" >&2; exit 1; }
+  case "$want_ip" in
+    198.18.*|198.19.*)
+      echo "错误：${server} 解析到 Fake-IP（${want_ip}，198.18.0.0/15），疑似被本机代理软件劫持 DNS；请先关闭 Fake-IP / 代理或确保 1.1.1.1 可直连后重试" >&2
+      exit 1 ;;
+  esac
+  echo "节点 ${host}（${server} → ${want_ip}）"
+fi
+
+ipify_url="https://api.ipify.org"
+[ "$ip_ver" = 6 ] && ipify_url="https://api6.ipify.org"
 
 BAXIAN_INCLUDE_PENDING=1 python3 scripts/client-config.py "$user" --format singbox --out-dir "$tmp/client" >/dev/null \
   || { echo "  ❌ 生成客户端配置失败（client-config.py）"; exit 1; }
 cfg="$tmp/client/sing-box.json"
 
 mkcfg() {
-  jq --arg d "$domain" --arg t "$1" --argjson p "$port" '
+  jq --arg s "$server" --arg t "$1" --argjson p "$port" '
     { log: { level: "warn" },
       inbounds: [ { type: "mixed", listen: "127.0.0.1", listen_port: $p } ],
-      outbounds: [ .outbounds[] | select(.server == $d and .type == $t) ] }
+      outbounds: [ .outbounds[] | select(.server == $s and .type == $t) ] }
     | if (.outbounds | length) == 0 then error("没有 \($t) 出站") else . end' "$cfg"
 }
 
@@ -87,7 +122,7 @@ run_local() {  # $1 本地配置文件  $2 日志文件 → stdout 出口 IP
   trap 'exit 143' TERM
   sing-box run -c "$1" > "$2" 2>&1 & sb_pid=$!
   sleep 3
-  ip=$(curl -s -m 15 -x "http://127.0.0.1:${port}" https://api.ipify.org || true)
+  ip=$(curl -s -m 15 -x "http://127.0.0.1:${port}" "$ipify_url" || true)
   kill "$sb_pid" 2>/dev/null || true; wait "$sb_pid" 2>/dev/null || true; sb_pid=""
   printf '%s' "$ip"
 }
@@ -102,11 +137,24 @@ run_remote() {  # $1 测试机  $2 本地配置文件 → stdout 出口 IP（或
     [ -x \"\$sb\" ] || { echo NO_SINGBOX; exit 0; }
     timeout 25 \"\$sb\" run -c \"\$d/c.json\" > \"\$d/log\" 2>&1 & pid=\$!
     sleep 4
-    curl -s -m 15 -x http://127.0.0.1:${port} https://api.ipify.org" < "$2" || true
+    curl -s -m 15 -x http://127.0.0.1:${port} ${ipify_url}" < "$2" || true
+}
+
+ip_matches() {
+  [ -n "$1" ] || return 1
+  if [ "$1" = "$want_ip" ]; then return 0; fi
+  if [ "$ip_ver" = 6 ]; then
+    python3 - "$1" "$want_ip" <<'PY' 2>/dev/null
+import ipaddress, sys
+sys.exit(0 if ipaddress.ip_address(sys.argv[1].strip()) == ipaddress.ip_address(sys.argv[2].strip()) else 1)
+PY
+    return $?
+  fi
+  return 1
 }
 
 report() {  # $1 协议名  $2 得到的 IP
-  if [ "$2" = "$want_ip" ]; then echo "  ✅ $1：出口 $2"; else echo "  ❌ $1：得到「$2」，应为 ${want_ip}"; fail=1; fi
+  if ip_matches "$2"; then echo "  ✅ $1：出口 $2"; else echo "  ❌ $1：得到「$2」，应为 ${want_ip}"; fail=1; fi
 }
 
 # ── REALITY：默认本机直测；指定 --reality-via 时借远端测 ────
@@ -115,8 +163,8 @@ if mkcfg vless > "$tmp/reality.json" 2>"$tmp/err"; then
   if [ -z "$reality_via" ]; then
     ip=$(run_local "$tmp/reality.json" "$tmp/reality.log")
     if [ "$ip" = "NO_LOCAL_SINGBOX" ]; then
-      echo "  ❌ REALITY：本机没有 sing-box（brew install sing-box），或用 --reality-via <节点> 远端测试"; fail=1
-    elif [ "$ip" = "$want_ip" ]; then
+      echo "  ❌ REALITY：本机没有 sing-box（可运行 ./scripts/install-deps.sh 自动安装），或用 --reality-via <节点> 远端测试"; fail=1
+    elif ip_matches "$ip"; then
       report "REALITY（本机）" "$ip"
     else
       echo "  ⚠️  REALITY 本机不通（得到「${ip}」），日志："
@@ -137,9 +185,11 @@ else
   echo "  ❌ REALITY：$(cat "$tmp/err")"; fail=1
 fi
 
-# ── Hysteria2：默认本机直测（单节点可用）；传 --hy2-via 时借远端测 ──
+# ── Hysteria2：纯 IP 模式自动跳过；域名模式默认本机直测，传 --hy2-via 借远端测 ──
 if [ "$no_hy2" = 1 ]; then
   echo "  ⏭  Hysteria2：跳过（--no-hy2）"
+elif [ "$is_ip" = 1 ]; then
+  echo "  ⏭  Hysteria2：跳过（纯 IP 模式仅启用 VLESS+REALITY）"
 elif mkcfg hysteria2 > "$tmp/hy2.json" 2>"$tmp/err"; then
   if [ -n "$via" ]; then
     ip=$(run_remote "$via" "$tmp/hy2.json")
@@ -148,8 +198,8 @@ elif mkcfg hysteria2 > "$tmp/hy2.json" 2>"$tmp/err"; then
   else
     ip=$(run_local "$tmp/hy2.json" "$tmp/hy2.log")
     if [ "$ip" = "NO_LOCAL_SINGBOX" ]; then
-      echo "  ❌ Hysteria2：本机没有 sing-box（brew install sing-box），或用 --hy2-via <节点> / --no-hy2"; fail=1
-    elif [ "$ip" = "$want_ip" ]; then
+      echo "  ❌ Hysteria2：本机没有 sing-box（可运行 ./scripts/install-deps.sh 自动安装），或用 --hy2-via <节点> / --no-hy2"; fail=1
+    elif ip_matches "$ip"; then
       report "Hysteria2（本机，含端口跳跃）" "$ip"
     else
       echo "  ⚠️  Hysteria2 本机不通（得到「${ip}」），日志："

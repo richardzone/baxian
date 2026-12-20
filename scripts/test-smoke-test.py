@@ -13,19 +13,35 @@ BASH = "/bin/bash" if Path("/bin/bash").exists() else "bash"
 IP = "203.0.113.7"
 
 
-def run(host="testnode", args=(), outbounds=("vless", "hysteria2"), remote_sb=True, cc_fail=False, store=(), dig_body=None):
+def run(
+    host="testnode",
+    args=(),
+    outbounds=("vless", "hysteria2"),
+    remote_sb=True,
+    cc_fail=False,
+    store=(),
+    dig_body=None,
+    host_domain=None,
+    host_ip="",
+    curl_ip=None,
+):
     with tempfile.TemporaryDirectory() as tmp:
         t = Path(tmp)
         (t / "scripts").mkdir()
         (t / "bin").mkdir()
         (t / "remote").mkdir()
         (t / "scripts/smoke-test.sh").write_text(SMOKE.read_text(encoding="utf-8"), encoding="utf-8")
+        dom_val = f"{host}.example.invalid" if host_domain is None else host_domain
+        server_val = dom_val or host_ip
+        out_ip = curl_ip if curl_ip is not None else (host_ip or IP)
         (t / "scripts/fleet_yaml.py").write_text(
             'import sys\n'
             'if sys.argv[1] == "--site": print("owner")\n'
-            'else: print(sys.argv[2] + ".example.invalid")\n'
+            f'elif sys.argv[1] == "--get" and sys.argv[3] == "domain": print({dom_val!r})\n'
+            f'elif sys.argv[1] == "--get" and sys.argv[3] == "ip": print({host_ip!r})\n'
+            'else: print("")\n'
         )
-        cfg = {"outbounds": [{"type": ty, "server": f"{host}.example.invalid", "tag": ty} for ty in outbounds]}
+        cfg = {"outbounds": [{"type": ty, "server": server_val, "tag": ty} for ty in outbounds]}
         (t / "scripts/client-config.py").write_text(f'''import json, sys
 from pathlib import Path
 if {cc_fail!r}: sys.exit("boom")
@@ -38,7 +54,7 @@ out.mkdir(parents=True, exist_ok=True)
         stubs = {
             "dig": dig_script.replace("__DIG_LOG__", f"{t}/dig.calls"),
             "sing-box": "sleep 30",
-            "curl": f"echo -n {IP}",
+            "curl": f'echo "$*" >> "{t}/curl.calls"\necho -n {out_ip}',
             "timeout": 'shift; exec "$@"',
             "ssh": (
                 'cmd="${@: -1}"\n'
@@ -66,6 +82,7 @@ out.mkdir(parents=True, exist_ok=True)
         build = (t / "build").exists()
         chosen = (t / "chosen").read_text().strip() if (t / "chosen").exists() else None
         run.last_dig = (t / "dig.calls").read_text().splitlines() if (t / "dig.calls").exists() else []
+        run.last_curl = (t / "curl.calls").read_text().splitlines() if (t / "curl.calls").exists() else []
         if store or remote_sb:
             run.last_chosen = chosen
         if store:
@@ -144,6 +161,34 @@ class Smoke(unittest.TestCase):
             p = subprocess.run([BASH, str(SMOKE), flag], capture_output=True, text=True, timeout=15)
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertIn("smoke-test.sh", p.stdout)
+
+    def test_ip_only_ipv4_skips_dig_and_hy2_even_with_hy2_via(self):
+        rc, out, left, build = run(
+            args=("--hy2-via", "relay1"),
+            outbounds=("vless",),
+            host_domain="",
+            host_ip="203.0.113.42",
+            dig_body='echo "dig should not run" >&2; exit 99',
+        )
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out.count("✅"), 1, out)
+        self.assertEqual(run.last_dig, [])
+        self.assertIn("纯 IP 模式", out)
+        self.assertFalse(build)
+        self.assertEqual(left, [])
+
+    def test_ip_only_ipv6_uses_api6_and_normalizes_comparison(self):
+        rc, out, _, _ = run(
+            outbounds=("vless",),
+            host_domain="",
+            host_ip="2001:db8::1",
+            curl_ip="2001:0db8:0000:0000:0000:0000:0000:0001",
+            dig_body='echo "dig should not run" >&2; exit 99',
+        )
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out.count("✅"), 1, out)
+        self.assertEqual(run.last_dig, [])
+        self.assertTrue(any("api6.ipify.org" in c for c in run.last_curl), run.last_curl)
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 # AGENTS.md —— 给在本仓库协作的 AI Agent
 
 本仓库是基于 `baxian` 的个人自建代理节点仓库：用 Nix `system-manager` 在现有 Linux VPS 上声明式管理 `sing-box`（VLESS+REALITY + Hysteria2 端口跳跃），用 `sops + age` 按主机隔离加密密钥。
-请默认跟随用户使用的语言沟通（未指定时使用简体中文），**默认按单节点、纯本地 git 工作流推进**（不要求用户建远程私有仓库；建议把模板远端改为只读 `upstream` 方便日后拉取更新）。按用户意图优先调用内置 Skills（已通过 `.agents/skills/` 与 `.claude/skills/` 自动发现）：
+请默认跟随用户使用的语言沟通（未指定时使用简体中文），**默认按单节点工作流推进**（建议把模板远端改为只读 `upstream` 方便日后拉取更新；支持无域名纯 IP 直连和有域名双协议两种模式）。按用户意图优先调用内置 Skills（已通过 `.agents/skills/` 与 `.claude/skills/` 自动发现）：
 
 | 用户意图 | 优先调用的 Skill |
 |---|---|
@@ -30,10 +30,11 @@
 
 | 类别 | 具体事项 | 方式 |
 |---|---|---|
-| **AI 可直接执行** | 检查本机工具与仓库状态、跑 `./scripts/check-all.sh`、读写仓库配置文件、跑 `fleet_yaml.py --write-json`、跑 `./scripts/init.sh`（非交互参数）、`dig` 校验 DNS 记录、生成本地 `build/<user>/` 配置（不打印内容） | 自动执行并汇报摘要 |
+| **AI 可直接执行** | 运行 `./scripts/install-deps.sh --check` / `--dry-run` 检查本机工具与仓库状态、跑 `./scripts/check-all.sh`、读写仓库配置文件、跑 `fleet_yaml.py --write-json`、跑 `./scripts/init.sh`（非交互参数）、`dig` 校验 DNS 记录、生成本地 `build/<user>/` 配置（不打印内容） | 自动执行并汇报摘要 |
+| **本机工具安装** | 运行 `./scripts/install-deps.sh --yes` 安装缺失本机工具 | **先说明将安装的工具清单，获用户确认后执行** |
 | **门禁 1：私钥备份** | 首次生成 `~/.config/sops/age/keys.txt` 后 | **停下**，提醒用户备份到密码管理器并确认完成 |
-| **门禁 2：DNS 配置** | 新增节点 A 记录、`_acme-challenge.<域名>` CNAME（必须灰云 / DNS Only） | **停下**，给出准确记录值，等用户配好后用 `dig` 实测通过再继续 |
-| **门禁 3：云安全组** | 在云厂商控制台放行 `443/tcp`（或自定义 REALITY 端口）与 `30000-30030/udp` | **停下**，等用户确认已放行 |
+| **门禁 2：DNS 配置（仅域名模式）** | 新增节点 A/AAAA 记录、`_acme-challenge.<域名>` CNAME（必须灰云 / DNS Only）；纯 IP 模式跳过 | **停下**，给出准确记录值，等用户配好后用 `dig` 实测通过再继续 |
+| **门禁 3：云安全组** | 在云厂商控制台放行 `443/tcp`（纯 IP 模式只需这一条；域名模式再放行 `30000-30030/udp`） | **停下**，等用户确认已放行 |
 | **门禁 4：远端写入与部署** | `add-host.sh`（会装 Nix）、`deploy.sh`、`deploy-fleet.sh`、`patch-host.sh --apply/--reboot` | **先向用户说明目标节点、改动范围及是否重启 `sing-box`，获得明确同意后再执行** |
 | **门禁 5：外部云扩展（可选）** | `publish-subscriptions.sh`、`publish-fleet-dashboard.sh`、`set-fleet-alert-key.sh`、修改 Cloudflare Access/D1/Resend | **获得明确同意后再执行** |
 
@@ -42,7 +43,7 @@
 ## 三、数据单一事实来源与常见防踩坑
 
 1. **`fleet.yaml` 是单一事实来源**：
-   - 站点全局配置（`site.*`）与节点元数据（架构、域名、`status`、SSH 别名、`host_key`）全部在 `fleet.yaml` 维护。
+   - 站点全局配置（`site.*`）与节点元数据（架构、域名/IP、`status`、SSH 别名、`host_key`）全部在 `fleet.yaml` 维护。
    - 每次修改 `fleet.yaml` 后必须运行：
      ```bash
      python3 scripts/fleet_yaml.py --write-json
@@ -80,4 +81,4 @@
 部署到真机后，按顺序验证：
 1. `./scripts/deploy.sh <host> --build`（确认构建和假凭据 `sing-box check` 通过）
 2. `./scripts/deploy.sh <host>`（激活并确认 `sing-box`、`baxian-firewall`、`baxian-sysctl` 全部 `active` 且 PID 稳定）
-3. `./scripts/smoke-test.sh <host>`（真实连接并核对出口 IP；如本机网络拦 UDP，可加 `--hy2-via <另一台节点>` 或先 `--no-hy2` 验证 REALITY）
+3. `./scripts/smoke-test.sh <host>`（真实连接并核对出口 IP；纯 IP 模式自动仅测 REALITY，域名模式下如本机网络拦 UDP 可加 `--hy2-via <另一台节点>` 或先 `--no-hy2` 验证 REALITY）

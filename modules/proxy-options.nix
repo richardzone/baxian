@@ -13,10 +13,11 @@ in
   options.baxian.proxy = {
     enable = mkEnableOption "baxian 代理节点";
 
-    domain = mkOption ({
+    domain = mkOption {
       type = types.str;
-      description = "本机域名，用于 Hysteria2 / TUIC / Naive 的 ACME 证书。默认取 fleet.yaml 里的 domain";
-    } // lib.optionalAttrs (fleetHost ? domain) { default = fleetHost.domain; });
+      default = fleetHost.domain or "";
+      description = "本机域名，用于 Hysteria2 / TUIC / Naive 的 ACME 证书（无域名 IP 直连模式为空字符串）。默认取 fleet.yaml 里的 domain";
+    };
 
     tag = mkOption {
       type = types.str;
@@ -25,8 +26,8 @@ in
 
     acmeEmail = mkOption {
       type = types.str;
-      default = site.acme_email or "admin@example.invalid";
-      description = "ACME 证书通知邮箱，默认取 fleet.yaml 的 site.acme_email";
+      default = if (site.acme_email or null) != null then site.acme_email else "";
+      description = "ACME 证书通知邮箱，默认取 fleet.yaml 的 site.acme_email（仅开启需证书协议时必填）";
     };
 
     dnsServer = mkOption {

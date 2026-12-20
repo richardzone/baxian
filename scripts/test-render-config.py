@@ -290,10 +290,22 @@ exit 0
             with self.subTest(args=bad_args):
                 r = subprocess.run(["/bin/bash", str(ROOT / "scripts/keygen.sh"), *bad_args], capture_output=True, text=True)
                 self.assertNotEqual(r.returncode, 0)
-        # README.md 不残留未替换占位地址
+        # README.md 不残留未替换占位地址、术语「首次求值」或多余的私有仓库提示
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertNotIn("<本仓库地址>", readme)
         self.assertNotIn("<repo-url>", readme)
+        self.assertIn("首次搭建需等几分钟", readme)
+        self.assertNotIn("首次求值", readme)
+        self.assertNotIn("私有仓库", readme)
+        self.assertNotIn("private GitHub repo", readme)
+        # proxy-lib.nix：无域名 IP 直连模式护栏（hasRealDomain / needsAcme / 非空 inbounds / dedicatedList 门控）
+        self.assertIn("hasRealDomain", lib_src)
+        self.assertIn("needsAcme", lib_src)
+        self.assertIn("inbounds != [ ]", lib_src)
+        self.assertIn("(hasRealDomain cfg.domain) && cfg.protocols.hysteria2", lib_src)
+        # install-deps.sh 存在且可执行
+        inst = ROOT / "scripts/install-deps.sh"
+        self.assertTrue(inst.is_file() and os.access(inst, os.X_OK))
 
 
 if __name__ == "__main__":

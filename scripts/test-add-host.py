@@ -129,7 +129,10 @@ class AddHostTests(unittest.TestCase):
 
     def test_init_rejects_invalid_domain(self):
         init_sh = ROOT / "scripts/init.sh"
-        for bad_domain in ("example.com", "example.invalid", "https://myproxy.invalid", "http://myproxy.invalid", "my proxy.invalid", "myproxy.invalid/path"):
+        for bad_domain in (
+            "example.com", "example.invalid", "https://myproxy.invalid", "http://myproxy.invalid",
+            "my proxy.invalid", "myproxy.invalid/path", "203.0.113.10", "2001:db8::1", "myproxy.invalid:443",
+        ):
             with self.subTest(domain=bad_domain):
                 p = subprocess.run(
                     [BASH, str(init_sh), "--domain", bad_domain, "--email", "ops@myproxy.invalid", "--user", "alice", "--non-interactive"],
@@ -137,6 +140,14 @@ class AddHostTests(unittest.TestCase):
                 )
                 self.assertNotEqual(p.returncode, 0)
                 self.assertIn("根域名", p.stderr)
+
+        for bad_host_domain in ("example.com", "203.0.113.10", "a.invalid # comment", "a.invalid:443"):
+            with self.subTest(add_host_domain=bad_host_domain):
+                p = subprocess.run(
+                    [BASH, str(ADD_HOST_SH), "node1", "--domain", bad_host_domain],
+                    capture_output=True, text=True, timeout=15,
+                )
+                self.assertNotEqual(p.returncode, 0)
 
         for bad_email in ("not-an-email", "ops @myproxy.invalid", "ops#comment@myproxy.invalid"):
             with self.subTest(email=bad_email):
@@ -455,6 +466,237 @@ esac
         )
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("--user", p.stderr)
+
+    @unittest.skipUnless(
+        all(shutil.which(c) for c in ("ssh-keygen", "sops", "age-keygen", "jq", "openssl")),
+        "需要 ssh-keygen / sops / age-keygen / jq / openssl",
+    )
+    def test_add_host_ip_only_ipv4_ipv6_rekey_and_upgrade_to_domain(self):
+        _, bech32_encode = load_embedded_converter()
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            home = t / "home"
+            home.mkdir()
+            (home / ".ssh").mkdir(mode=0o700)
+            repo = t / "repo"
+            (repo / "scripts").mkdir(parents=True)
+            (repo / "modules").mkdir()
+            (repo / "hosts-sm").mkdir()
+            (repo / "secrets").mkdir()
+
+            shutil.copy2(ROOT / ".sops.yaml.example", repo / ".sops.yaml.example")
+            (repo / "fleet.yaml").write_text(TEMPLATE_FLEET, encoding="utf-8")
+            (repo / "fleet.json").write_text(
+                fleet_yaml.render_json(fleet_yaml.load(repo / "fleet.yaml", force_subset=True)),
+                encoding="utf-8",
+            )
+            (repo / "modules/users.nix").write_text(TEMPLATE_USERS, encoding="utf-8")
+            for name in ("init.sh", "add-host.sh", "fleet_yaml.py", "keygen.sh"):
+                shutil.copy2(ROOT / "scripts" / name, repo / "scripts" / name)
+            mock_deploy = repo / "scripts/deploy.sh"
+            mock_deploy.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
+            mock_deploy.chmod(0o755)
+
+            hk1 = t / "hk1"
+            hk2 = t / "hk2"
+            subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(hk1)], check=True)
+            subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(hk2)], check=True)
+            active_hk = t / "active_hk.pub"
+            active_hk.write_text(Path(f"{hk1}.pub").read_text(encoding="utf-8"), encoding="utf-8")
+
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            age_key = home / ".config/sops/age/keys.txt"
+            base_env = dict(os.environ, HOME=str(home), SOPS_AGE_KEY_FILE=str(age_key))
+
+            # 1) 无域名初始化
+            r_init = subprocess.run(
+                [
+                    BASH, str(repo / "scripts/init.sh"),
+                    "--no-domain", "--user", "alice",
+                    "--age-key", str(age_key), "--non-interactive",
+                ],
+                cwd=repo, env=base_env, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(r_init.returncode, 0, r_init.stderr)
+
+            # 2) mock bin：curl 与 dig 故意失败，验证纯 IP 模式绝不调用 acme-dns 或 dig
+            bin_dir = t / "bin"
+            bin_dir.mkdir()
+            (bin_dir / "ssh").write_text(
+                f'''#!/bin/bash
+cmd="$*"
+case "$cmd" in
+  *"sudo -n true"*) exit 0 ;;
+  *"uname -m"*) echo x86_64 ;;
+  *"ssh_host_ed25519_key.pub"*) cat "{active_hk}" ;;
+  *"os-release"*"ID"*) echo 'ubuntu Ubuntu 24.04 LTS' ;;
+  *"os-release"*) echo 'Ubuntu 24.04 LTS' ;;
+  *"MemTotal"*) echo '1.95' ;;
+  *"nproc"*) echo '2' ;;
+  *"df -P -BG"*) echo '30' ;;
+  *) exit 0 ;;
+esac
+''',
+                encoding="utf-8",
+            )
+            (bin_dir / "curl").write_text("#!/bin/bash\necho 'curl must not run in ip-only mode' >&2\nexit 99\n", encoding="utf-8")
+            (bin_dir / "dig").write_text("#!/bin/bash\necho 'dig must not run in ip-only mode' >&2\nexit 99\n", encoding="utf-8")
+            (bin_dir / "sing-box").write_text(
+                '#!/bin/bash\n'
+                'echo "PrivateKey: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"\n'
+                'echo "PublicKey: BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"\n',
+                encoding="utf-8",
+            )
+            for tool in ("ssh", "curl", "dig", "sing-box"):
+                (bin_dir / tool).chmod(0o755)
+            env = dict(base_env, PATH=f"{bin_dir}:" + os.environ["PATH"])
+
+            # 非公网 IP 应拒绝（含 0.0.0.0/8 与 240.0.0.0/4）
+            for bad_ip in ("0.1.2.3", "10.0.0.5", "100.64.0.1", "198.18.0.1", "127.0.0.1", "240.0.0.1"):
+                with self.subTest(bad_ip=bad_ip):
+                    rb = subprocess.run(
+                        [
+                            BASH, str(repo / "scripts/add-host.sh"), "badnode",
+                            "--ssh", f"ubuntu@{bad_ip}", "--ip", bad_ip, "--key", "~/.ssh/id_ed25519", "--ip-only",
+                        ],
+                        cwd=repo, env=env, capture_output=True, text=True, timeout=30,
+                    )
+                    self.assertNotEqual(rb.returncode, 0)
+                    self.assertIn("公网 IP", rb.stderr)
+
+            # 3) 接入 IPv4 纯 IP 节点（未传 --ip-only 也应从空 base_domain 自动推断）
+            r1 = subprocess.run(
+                [
+                    BASH, str(repo / "scripts/add-host.sh"), "node1",
+                    "--ssh", "ubuntu@203.0.113.10", "--key", "~/.ssh/id_ed25519", "--tag", "SG Direct",
+                ],
+                cwd=repo, env=env, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(r1.returncode, 0, r1.stderr)
+            self.assertIn("hysteria2 = false;", (repo / "hosts-sm/node1.nix").read_text(encoding="utf-8"))
+            host_sec = repo / "secrets/hosts/node1.sops.yaml"
+            dec1 = json.loads(
+                subprocess.run(
+                    ["sops", "-d", "--output-type", "json", str(host_sec)],
+                    env=base_env, capture_output=True, text=True, check=True,
+                ).stdout
+            )
+            self.assertEqual(dec1["reality_private_key"], "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+            self.assertNotIn("acmedns_password", dec1)
+            self.assertNotIn("hysteria2_obfs", dec1)
+            fd1 = fleet_yaml.load(repo / "fleet.yaml", force_subset=True)
+            self.assertEqual(fd1["hosts"][0]["domain"], "")
+            self.assertEqual(fd1["hosts"][0]["ip"], "203.0.113.10")
+            self.assertEqual(fd1["hosts"][0]["protocols"], ["REALITY"])
+
+            # 4) 接入 IPv6 纯 IP 节点（方括号 --ssh）
+            r_v6 = subprocess.run(
+                [
+                    BASH, str(repo / "scripts/add-host.sh"), "node6",
+                    "--ssh", "ubuntu@[2001:db8::1]", "--key", "~/.ssh/id_ed25519", "--tag", "JP v6", "--ip-only",
+                ],
+                cwd=repo, env=env, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(r_v6.returncode, 0, r_v6.stderr)
+            fd_v6 = fleet_yaml.load(repo / "fleet.yaml", force_subset=True)
+            node6 = [h for h in fd_v6["hosts"] if h["name"] == "node6"][0]
+            self.assertEqual(node6["domain"], "")
+            self.assertEqual(node6["ip"], "2001:db8::1")
+            self.assertEqual(node6["protocols"], ["REALITY"])
+
+            # 5) 纯 IP 节点 --rekey --ip 应保持纯 IP、不调 curl/dig，并更新 fleet.yaml/fleet.json 中的新公网 IP
+            active_hk.write_text(Path(f"{hk2}.pub").read_text(encoding="utf-8"), encoding="utf-8")
+            r_rk = subprocess.run(
+                [BASH, str(repo / "scripts/add-host.sh"), "node1", "--rekey", "--ip", "203.0.113.99"],
+                cwd=repo, env=env, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(r_rk.returncode, 0, r_rk.stderr)
+            fd_rk = fleet_yaml.load(repo / "fleet.yaml", force_subset=True)
+            self.assertEqual(fd_rk["hosts"][0]["ip"], "203.0.113.99")
+            self.assertEqual(json.loads((repo / "fleet.json").read_text(encoding="utf-8"))["hosts"]["node1"]["ip"], "203.0.113.99")
+
+            # 6) 无痛升级到域名双协议：先 init.sh --domain，再 add-host.sh node1 --enable-domain
+            r_init2 = subprocess.run(
+                [
+                    BASH, str(repo / "scripts/init.sh"),
+                    "--domain", "demo.invalid", "--email", "ops@demo.invalid", "--user", "alice",
+                    "--age-key", str(age_key), "--non-interactive",
+                ],
+                cwd=repo, env=base_env, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(r_init2.returncode, 0, r_init2.stderr)
+            (bin_dir / "curl").write_text(
+                '#!/bin/bash\n'
+                'echo \'{"username":"u2","password":"p2-secret","subdomain":"sub456","fulldomain":"sub456.auth.acme-dns.io"}\'\n',
+                encoding="utf-8",
+            )
+            (bin_dir / "dig").write_text('#!/bin/bash\necho "sub456.auth.acme-dns.io."\n', encoding="utf-8")
+            (bin_dir / "curl").chmod(0o755)
+            (bin_dir / "dig").chmod(0o755)
+
+            # 模拟手写省略 domain: 行且带行尾注释的 hysteria2 = false; 后仍可干净升级
+            n1_nix = repo / "hosts-sm/node1.nix"
+            n1_nix.write_text(
+                n1_nix.read_text(encoding="utf-8").replace("hysteria2 = false;", "hysteria2 = false; # ip-only"),
+                encoding="utf-8",
+            )
+            fy_path = repo / "fleet.yaml"
+            fy_path.write_text(
+                fy_path.read_text(encoding="utf-8").replace('    domain: ""\n', "", 1),
+                encoding="utf-8",
+            )
+            subprocess.run([sys.executable, str(repo / "scripts/fleet_yaml.py"), "--write-json"], cwd=repo, check=True)
+
+            r_up = subprocess.run(
+                [BASH, str(repo / "scripts/add-host.sh"), "node1", "--enable-domain"],
+                cwd=repo, env=env, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(r_up.returncode, 0, r_up.stderr)
+            self.assertNotIn("p2-secret", r_up.stdout + r_up.stderr)
+            self.assertNotIn("hysteria2 = false;", (repo / "hosts-sm/node1.nix").read_text(encoding="utf-8"))
+            dec_up = json.loads(
+                subprocess.run(
+                    ["sops", "-d", "--output-type", "json", str(host_sec)],
+                    env=base_env, capture_output=True, text=True, check=True,
+                ).stdout
+            )
+            self.assertEqual(dec_up["reality_private_key"], "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+            self.assertEqual(dec_up["acmedns_password"], "p2-secret")
+            self.assertTrue(dec_up.get("hysteria2_obfs"), "升级必须补齐 hysteria2_obfs")
+            fd_up = fleet_yaml.load(repo / "fleet.yaml", force_subset=True)
+            n1 = [h for h in fd_up["hosts"] if h["name"] == "node1"][0]
+            self.assertEqual(n1["domain"], "node1.demo.invalid")
+            self.assertEqual(n1["ip"], "203.0.113.99")
+            self.assertEqual(n1["protocols"], ["REALITY", "Hysteria2"])
+            # 7) 自定义域名节点 --rekey 时必须保留自定义 domain 与原有 protocols，不得覆盖成 <host>.<base_domain>
+            fy_txt = (repo / "fleet.yaml").read_text(encoding="utf-8").replace(
+                "    domain: node1.demo.invalid\n", "    domain: custom-sg.demo.invalid\n", 1
+            ).replace("    protocols: [REALITY, Hysteria2]\n", "    protocols: [REALITY]\n", 1)
+            (repo / "fleet.yaml").write_text(fy_txt, encoding="utf-8")
+            subprocess.run([sys.executable, str(repo / "scripts/fleet_yaml.py"), "--write-json"], cwd=repo, check=True)
+            r_keep = subprocess.run(
+                [BASH, str(repo / "scripts/add-host.sh"), "node1", "--rekey"],
+                cwd=repo, env=env, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(r_keep.returncode, 0, r_keep.stderr)
+            n1_after = [h for h in fleet_yaml.load(repo / "fleet.yaml", force_subset=True)["hosts"] if h["name"] == "node1"][0]
+            self.assertEqual(n1_after["domain"], "custom-sg.demo.invalid")
+            self.assertEqual(n1_after["protocols"], ["REALITY"])
+            # 确认 hk2 的 age 私钥依然能解开升级后的 secrets/hosts/node1.sops.yaml
+            hk2_age = t / "hk2.age"
+            hk2_age.write_text(
+                derive_age_secret_from_openssh_ed25519(hk2.read_text(encoding="utf-8"), bech32_encode) + "\n",
+                encoding="utf-8",
+            )
+            hk2_age.chmod(0o600)
+            dec_host_up = json.loads(
+                subprocess.run(
+                    ["sops", "-d", "--output-type", "json", str(host_sec)],
+                    env=dict(base_env, SOPS_AGE_KEY_FILE=str(hk2_age)),
+                    capture_output=True, text=True, check=True,
+                ).stdout
+            )
+            self.assertEqual(dec_host_up["hysteria2_obfs"], dec_up["hysteria2_obfs"])
 
 
 if __name__ == "__main__":

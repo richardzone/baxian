@@ -23,6 +23,7 @@ awk '/^(MemTotal|MemAvailable|SwapTotal|SwapFree):/{sub(":","",$1); print "@mem 
 df -P -k / | awk 'NR==2{print "@disk " $2 " " $3 " " $4}'
 
 iface=$(ip route show default 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1); exit}}')
+[ -n "$iface" ] || iface=$(ip -6 route show default 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1); exit}}')
 echo "@iface ${iface}"
 if [ -f /etc/vnstat-baxian.conf ] && command -v vnstat >/dev/null; then
   echo "@vnstat_src baxian"
@@ -76,7 +77,7 @@ certs() {
     echo "@cert ${t:-0} $f"
   done
 }
-if S test -d /var/lib/private/sing-box/acme; then certs /var/lib/private/sing-box/acme "${DOMAIN:-}"; fi
+if [ -n "${DOMAIN:-}" ] && S test -d /var/lib/private/sing-box/acme; then certs /var/lib/private/sing-box/acme "${DOMAIN}"; fi
 
 if [ -r /var/lib/baxian/deployed ]; then
   sed -n 's/^\(out\|commit\|dirty\|time\)=\(.*\)$/@deployed_\1 \2/p' /var/lib/baxian/deployed

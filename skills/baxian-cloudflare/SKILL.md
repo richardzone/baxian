@@ -5,7 +5,7 @@ description: 可选 Cloudflare 扩展配置向导：独立开启 Cloudflare Work
 
 # baxian-cloudflare —— 可选 Cloudflare 订阅与监控仪表盘
 
-本 Skill 对应 [cloudflare-extensions.md](../baxian-setup/references/cloudflare-extensions.md)，两项扩展彼此完全独立，**单节点或多节点均可按需开启其中一项或两项**。
+本 Skill 对应 [cloudflare-extensions.md](../baxian-setup/references/cloudflare-extensions.md)，两项扩展彼此完全独立，**单节点或多节点均可按需开启其中一项或两项**（Cloudflare Worker 本身需要一个托管在 Cloudflare 的域名来绑定 `sub.*` / `fleet.*`，后端代理节点既可以是域名模式也可以是纯 IP 模式）。
 
 ## 绝对安全红线与门禁 5
 

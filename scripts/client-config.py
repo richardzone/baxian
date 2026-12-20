@@ -16,6 +16,7 @@
 """
 
 import argparse
+import ipaddress
 import json
 import os
 import re
@@ -62,9 +63,40 @@ def nix_attrs(path):
     return attrs
 
 
+def is_ip_literal(addr: str) -> bool:
+    if not addr:
+        return False
+    raw = addr[1:-1] if addr.startswith("[") and addr.endswith("]") else addr
+    try:
+        ipaddress.ip_address(raw)
+        return True
+    except ValueError:
+        return False
+
+
+def host_server(h: dict) -> str:
+    raw = (h.get("domain") or h.get("ip") or "").strip()
+    if not raw:
+        return ""
+    unwrapped = raw[1:-1] if raw.startswith("[") and raw.endswith("]") else raw
+    try:
+        return str(ipaddress.ip_address(unwrapped))
+    except ValueError:
+        return raw
+
+
+def has_real_domain(h: dict) -> bool:
+    d = (h.get("domain") or "").strip()
+    return bool(d) and not is_ip_literal(d)
+
+
+def uri_host(addr: str) -> str:
+    return f"[{addr}]" if ":" in addr and not (addr.startswith("[") and addr.endswith("]")) else addr
+
+
 def deployed(h):
-    """节点是否进订阅：REALITY 公钥已生成，且 fleet.yaml 里 status 是 live。"""
-    if not h["public_key"] or "REPLACE" in h["public_key"]:
+    """节点是否进订阅：REALITY 公钥已生成、具备域名或公网 IP，且 fleet.yaml 里 status 是 live。"""
+    if not h["public_key"] or "REPLACE" in h["public_key"] or not host_server(h):
         return False
     return h["status"] == "live" or os.environ.get("BAXIAN_INCLUDE_PENDING") == "1"
 
@@ -81,7 +113,8 @@ def load_hosts():
         f = fleet[p.stem]
         hosts[p.stem] = {
             "status": f["status"],
-            "domain": a.get("domain", f["domain"]),
+            "domain": a.get("domain", f.get("domain") or ""),
+            "ip": f.get("ip") or "",
             "tag": a.get("tag", p.stem),
             "reality_port": int(a.get("realityPublicPort", a.get("realityPort", 443))),
             "hy2_port": int(a.get("hysteria2Port", 30000)),
@@ -217,7 +250,7 @@ def sops_json(path: Path) -> dict:
         out = subprocess.run(["sops", "-d", "--output-type", "json", str(path)],
                              env=env, capture_output=True, text=True, check=True)
     except FileNotFoundError:
-        sys.exit("找不到 sops 命令。macOS 可运行：brew install sops")
+        sys.exit("找不到 sops 命令，可运行 ./scripts/install-deps.sh 自动安装（macOS 也可 brew install sops）")
     except subprocess.CalledProcessError as e:
         sys.exit(f"sops 解密 {path.name} 失败：{(e.stderr or '').strip()}")
     return json.loads(out.stdout)
@@ -235,6 +268,8 @@ def load_secrets():
 
 
 def allowed(uperm, h, proto):
+    if proto in ("hysteria2", "tuic", "naive") and not has_real_domain(h):
+        return False
     return proto in uperm["protocols"] and proto in h["protocols"]
 
 
@@ -262,11 +297,14 @@ def build_links(user, uperm, hosts, secrets, users=None):
     link_count = 0
 
     for hname, h in hosts.items():
-        host_sec = (secrets.get("hosts") or {}).get(hname, {})
+        host_sec = ((secrets.get("hosts") or {}).get(hname) or {})
         obfs = host_sec.get("hysteria2_obfs", "")
+        server = host_server(h)
         host_lines = []
 
         if uperm["dedicated"]:
+            if not has_real_domain(h) or "hysteria2" not in h["protocols"]:
+                continue
             port = h["dedicated_base"] + dedicated_idx
             pw = creds.get("hysteria2_password", "")
             host_lines.append(
@@ -275,9 +313,9 @@ def build_links(user, uperm, hosts, secrets, users=None):
                 f"#{enc('[HY2] ' + h['tag'])}"
             )
         else:
-            if allowed(uperm, h, "reality") and h["public_key"]:
+            if allowed(uperm, h, "reality") and h["public_key"] and server:
                 host_lines.append(
-                    f"vless://{creds['vless_uuid']}@{h['domain']}:{h['reality_port']}"
+                    f"vless://{creds['vless_uuid']}@{uri_host(server)}:{h['reality_port']}"
                     f"?encryption=none&flow=xtls-rprx-vision&security=reality"
                     f"&sni={h['handshake']}&fp=chrome&pbk={h['public_key']}"
                     f"&sid={h['short_id']}&type=tcp"
@@ -318,8 +356,9 @@ def build_singbox(user, uperm, hosts, secrets, users=None):
     dedicated_idx = dedicated_index(user, uperm, users)
 
     for hname, h in hosts.items():
-        host_sec = (secrets.get("hosts") or {}).get(hname, {})
+        host_sec = ((secrets.get("hosts") or {}).get(hname) or {})
         obfs = host_sec.get("hysteria2_obfs", "")
+        server = host_server(h)
 
         def hy2(port, tag):
             o = {
@@ -335,16 +374,18 @@ def build_singbox(user, uperm, hosts, secrets, users=None):
             return o
 
         if uperm["dedicated"]:
+            if not has_real_domain(h) or "hysteria2" not in h["protocols"]:
+                continue
             t = f"[HY2] {h['tag']}"
             outbounds.append(hy2(h["dedicated_base"] + dedicated_idx, t))
             tags.append(t)
             continue
 
-        if allowed(uperm, h, "reality") and h["public_key"]:
+        if allowed(uperm, h, "reality") and h["public_key"] and server:
             t = f"[REALITY] {h['tag']}"
             outbounds.append({
                 "type": "vless", "tag": t,
-                "server": h["domain"], "server_port": h["reality_port"],
+                "server": server, "server_port": h["reality_port"],
                 "uuid": creds.get("vless_uuid", ""),
                 "flow": "xtls-rprx-vision",
                 "tls": {
@@ -484,7 +525,10 @@ def build_clash(user, uperm, hosts, secrets, users=None):
     proxies = []
     for hname, h in hosts.items():
         obfs = ((secrets.get("hosts") or {}).get(hname) or {}).get("hysteria2_obfs", "")
+        server = host_server(h)
         if uperm["dedicated"]:
+            if not has_real_domain(h) or "hysteria2" not in h["protocols"]:
+                continue
             proxies.append({
                 "name": f"[HY2] {h['tag']}", "type": "hysteria2",
                 "server": h["domain"], "port": h["dedicated_base"] + dedicated_idx,
@@ -493,10 +537,10 @@ def build_clash(user, uperm, hosts, secrets, users=None):
                 "sni": h["domain"], "alpn": ["h3"],
             })
             continue
-        if allowed(uperm, h, "reality") and h["public_key"]:
+        if allowed(uperm, h, "reality") and h["public_key"] and server:
             proxies.append({
                 "name": f"[REALITY] {h['tag']}", "type": "vless",
-                "server": h["domain"], "port": h["reality_port"],
+                "server": server, "port": h["reality_port"],
                 "uuid": creds.get("vless_uuid", ""), "network": "tcp",
                 "flow": "xtls-rprx-vision", "udp": True, "tls": True,
                 "servername": h["handshake"], "client-fingerprint": "chrome",

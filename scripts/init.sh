@@ -3,6 +3,7 @@
 # 初始化 baxian 仓库（幂等，支持交互式与非交互式参数）。
 #
 #   ./scripts/init.sh --domain myproxy.net --email me@myproxy.net --user alice
+#   ./scripts/init.sh --no-domain --user alice # 无域名纯 IP 模式（仅 VLESS+REALITY）
 #   ./scripts/init.sh                          # 交互式引导输入
 #
 # 做的事：
@@ -18,17 +19,19 @@
 
 set -euo pipefail
 
-usage="用法: init.sh [--domain <根域名>] [--email <ACME邮箱>] [--user <主用户名>] [--age-key <路径>] [--non-interactive]"
+usage="用法: init.sh [--domain <根域名> --email <ACME邮箱> | --no-domain] [--user <主用户名>] [--age-key <路径>] [--non-interactive]"
 base_domain=""
 acme_email=""
 default_user=""
 age_key="${SOPS_AGE_KEY_FILE:-$HOME/.config/sops/age/keys.txt}"
 non_interactive=0
+no_domain=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --domain) base_domain="${2:?--domain 需要域名}"; shift 2 ;;
     --email) acme_email="${2:?--email 需要邮箱}"; shift 2 ;;
+    --no-domain|--ip-only) no_domain=1; shift ;;
     --user) default_user="${2:?--user 需要用户名}"; shift 2 ;;
     --age-key) age_key="${2:?--age-key 需要路径}"; shift 2 ;;
     --non-interactive) non_interactive=1; shift ;;
@@ -36,6 +39,11 @@ while [ $# -gt 0 ]; do
     *) echo "未知参数: $1（$usage）" >&2; exit 1 ;;
   esac
 done
+
+if [ "$no_domain" = 1 ] && { [ -n "$base_domain" ] || [ -n "$acme_email" ]; }; then
+  echo "错误：--no-domain 不能与 --domain 或 --email 同时使用" >&2
+  exit 1
+fi
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO"
@@ -49,11 +57,11 @@ for c in sops age-keygen jq openssl python3; do
 done
 if [ ${#missing[@]} -gt 0 ]; then
   log "缺少必要工具：${missing[*]}"
-  log "macOS 可运行：brew install sops age jq sing-box"
+  log "可运行 ./scripts/install-deps.sh 自动安装（macOS 也可手动执行 brew install sops age jq sing-box）"
   exit 1
 fi
 if ! command -v sing-box >/dev/null 2>&1 && ! command -v docker >/dev/null 2>&1; then
-  log "提示：尚未安装 sing-box（add-host.sh 与本地 smoke-test.sh 需要它）；macOS 可运行：brew install sing-box"
+  log "提示：尚未安装 sing-box（add-host.sh 与本地 smoke-test.sh 需要它）；可运行 ./scripts/install-deps.sh 自动安装"
 fi
 
 # ── 2. 读取或询问必填参数 ─────────────────────────────────
@@ -61,18 +69,24 @@ cur_domain=$(python3 scripts/fleet_yaml.py --site base_domain 2>/dev/null || ech
 cur_email=$(python3 scripts/fleet_yaml.py --site acme_email 2>/dev/null || echo "you@example.com")
 cur_user=$(python3 scripts/fleet_yaml.py --site default_user 2>/dev/null || echo "owner")
 
-if [ -z "$base_domain" ]; then
+if [ "$no_domain" = 0 ] && [ -z "$base_domain" ]; then
   if [ "$non_interactive" = 1 ]; then
-    log "缺少 --domain（非交互模式必须提供）"; exit 1
+    log "非交互模式必须提供 --domain <域名> --email <邮箱>，或传入 --no-domain 走纯 IP 模式"; exit 1
   fi
-  read -r -p "你的根域名（新节点默认 <host>.<域名>，例如 myproxy.net）[当前 ${cur_domain}]: " base_domain
-  base_domain="${base_domain:-$cur_domain}"
+  read -r -p "你的根域名（没有域名直接回车或输入 none 走纯 IP 的 VLESS+REALITY 模式；有域名如 myproxy.net）[当前 ${cur_domain:-无域名}]: " base_domain
+  if [ "$base_domain" = "none" ] || { [ -z "$base_domain" ] && { [ -z "$cur_domain" ] || [ "$cur_domain" = "example.com" ]; }; }; then
+    no_domain=1
+    base_domain=""
+    acme_email=""
+  elif [ -z "$base_domain" ]; then
+    base_domain="$cur_domain"
+  fi
 fi
-if [ -z "$acme_email" ]; then
+if [ "$no_domain" = 0 ] && [ -z "$acme_email" ]; then
   if [ "$non_interactive" = 1 ]; then
-    log "缺少 --email（非交互模式必须提供）"; exit 1
+    log "缺少 --email（非交互模式使用域名时必须提供）"; exit 1
   fi
-  read -r -p "ACME 证书通知邮箱 [当前 ${cur_email}]: " acme_email
+  read -r -p "ACME 证书通知邮箱 [当前 ${cur_email:-未设置}]: " acme_email
   acme_email="${acme_email:-$cur_email}"
 fi
 if [ -z "$default_user" ]; then
@@ -92,17 +106,24 @@ for _val in "$base_domain" "$acme_email" "$default_user"; do
   esac
 done
 
-# 校验根域名格式（禁止示例占位域名、:// 协议前缀、路径、# 或空白）
-if [ -z "$base_domain" ] || [ "$base_domain" = "example.com" ] || [ "$base_domain" = "example.invalid" ] \
-   || [[ "$base_domain" == *"://"* ]] || printf '%s\n' "$base_domain" | grep -Eq '[[:space:]/#\\]'; then
-  log "根域名「${base_domain}」不合法：请填你自己的真实根域名（例如 myproxy.net），不要保留 example.com 或包含 ://、空白"
-  exit 1
-fi
+if [ "$no_domain" = 1 ]; then
+  base_domain=""
+  acme_email=""
+  log "模式：无域名纯 IP 直连（仅启用 VLESS+REALITY，日后买域名可随时用 init.sh --domain 升级）"
+else
+  # 校验根域名格式（禁止示例占位域名、IP 字面量、端口、协议前缀、空白或 YAML 特殊字符）
+  if [ -z "$base_domain" ] || [ "$base_domain" = "example.com" ] || [ "$base_domain" = "example.invalid" ] \
+     || ! printf '%s\n' "$base_domain" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$' \
+     || printf '%s\n' "$base_domain" | grep -Eq '^[0-9]+(\.[0-9]+)+$'; then
+    log "根域名「${base_domain}」不合法：请填你自己的真实根域名（例如 myproxy.net），无域名请传 --no-domain"
+    exit 1
+  fi
 
-# 校验邮箱格式（禁止空白、#、反斜杠或缺少 @）
-if [ -z "$acme_email" ] || ! printf '%s\n' "$acme_email" | grep -Eq '^[^[:space:]#\\@]+@[^[:space:]#\\@]+\.[^[:space:]#\\@]+$'; then
-  log "ACME 通知邮箱「${acme_email}」不合法：请填写标准邮箱地址（不得含空白、# 或反斜杠）"
-  exit 1
+  # 校验邮箱格式（禁止空白、#、反斜杠或缺少 @）
+  if [ -z "$acme_email" ] || ! printf '%s\n' "$acme_email" | grep -Eq '^[^[:space:]#\\@]+@[^[:space:]#\\@]+\.[^[:space:]#\\@]+$'; then
+    log "ACME 通知邮箱「${acme_email}」不合法：请填写标准邮箱地址（不得含空白、# 或反斜杠）"
+    exit 1
+  fi
 fi
 
 # 校验用户名合法性（与 modules/users.nix 和 client-config.py 的 Nix 标识符规则一致）
@@ -143,8 +164,9 @@ p = Path("fleet.yaml")
 text = p.read_text(encoding="utf-8")
 
 def replace_site_field(src: str, key: str, val: str) -> str:
+    yaml_val = '""' if val == "" else val
     pat = rf"^(  {re.escape(key)}:\s*)([^\s#]+|\"[^\"]*\"|'[^']*')(\s*(?:#.*)?)$"
-    out, n = re.subn(pat, rf"\g<1>{val}\g<3>", src, count=1, flags=re.M)
+    out, n = re.subn(pat, lambda m: f"{m.group(1)}{yaml_val}{m.group(3)}", src, count=1, flags=re.M)
     if n != 1:
         raise SystemExit(f"fleet.yaml 里找不到 site.{key}")
     return out

@@ -46,7 +46,7 @@ class FleetYamlTests(unittest.TestCase):
         """对仓库当前 fleet.yaml 只测结构不变量，避免用户 init.sh 改域名/用户名后单测失败。"""
         data = fleet_yaml.load(ROOT / "fleet.yaml", force_subset=True)
         site = data.get("site") or {}
-        self.assertTrue(isinstance(site.get("base_domain"), str) and site["base_domain"].strip())
+        self.assertIsInstance(site.get("base_domain"), str)
         self.assertTrue(isinstance(site.get("default_user"), str) and site["default_user"].strip())
         self.assertIsInstance(data.get("hosts"), list)
         expected = fleet_yaml.render_json(data)
@@ -172,8 +172,143 @@ hosts:
             [sys.executable, str(ROOT / "scripts/fleet_yaml.py"), "--site", "base_domain"],
             capture_output=True, text=True, check=True,
         )
-        self.assertTrue(r.stdout.strip())
         self.assertEqual(r.stdout.strip(), expected_domain)
+
+    def test_ip_only_fleet_export_ipv4_and_ipv6(self):
+        sample = """updated: 2026-05-01
+site:
+  base_domain: ""
+  default_user: alice
+  acme_email: ""
+  planner: ""
+  builder_x86: ""
+  builder_arm: ""
+hosts:
+  - name: sg1
+    domain: ""
+    ip: "203.0.113.10"
+    protocols: [REALITY]
+    shape:
+      arch: x86_64
+      ram_gb: 2
+    stack: system-manager
+    status: live
+    ssh: sg1
+  - name: jp6
+    domain: ""
+    ip: "2001:db8::1"
+    protocols: [REALITY]
+    shape:
+      arch: aarch64
+      ram_gb: 2
+    stack: system-manager
+    status: pending
+    ssh: jp6
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            fy = Path(tmp) / "fleet.yaml"
+            fy.write_text(sample, encoding="utf-8")
+            data = fleet_yaml.load(fy, force_subset=True)
+            self.assertEqual(data["site"]["base_domain"], "")
+            self.assertEqual(data["site"]["acme_email"], "")
+            exported = fleet_yaml.nix_export(data)
+            self.assertEqual(exported["hosts"]["sg1"]["domain"], "")
+            self.assertEqual(exported["hosts"]["sg1"]["ip"], "203.0.113.10")
+            self.assertEqual(exported["hosts"]["jp6"]["domain"], "")
+            self.assertEqual(exported["hosts"]["jp6"]["ip"], "2001:db8::1")
+
+    def test_check_sanitized_auto_template_with_empty_base_domain(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "fleet.yaml").write_text(
+                'updated: 2026-05-01\nsite:\n  base_domain: ""\n  default_user: alice\n  acme_email: ""\nhosts: []\n',
+                encoding="utf-8",
+            )
+            (root / ".sops.yaml").write_text("keys: []\n", encoding="utf-8")
+            r = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/check-sanitized.py"), "--root", str(root), "--auto-template"],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("常规安全模式", r.stdout)
+
+    @unittest.skipUnless(
+        all(shutil.which(c) for c in ("sops", "age-keygen", "jq", "openssl", "uuidgen")),
+        "需要 sops / age-keygen / jq / openssl / uuidgen",
+    )
+    def test_init_sh_no_domain_and_later_upgrade_offline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            (repo / "scripts").mkdir()
+            (repo / "modules").mkdir()
+            (repo / "secrets").mkdir()
+            shutil.copy2(ROOT / ".sops.yaml.example", repo / ".sops.yaml.example")
+            (repo / "fleet.yaml").write_text(TEMPLATE_FLEET_FIXTURE, encoding="utf-8")
+            (repo / "fleet.json").write_text(
+                fleet_yaml.render_json(fleet_yaml.load(repo / "fleet.yaml", force_subset=True)),
+                encoding="utf-8",
+            )
+            (repo / "modules/users.nix").write_text(TEMPLATE_USERS_FIXTURE, encoding="utf-8")
+            for name in ("init.sh", "fleet_yaml.py"):
+                shutil.copy2(ROOT / "scripts" / name, repo / "scripts" / name)
+            age_key = Path(tmp) / "keys.txt"
+
+            # --no-domain 与 --domain 同时传入必须拒绝
+            r_conflict = subprocess.run(
+                [
+                    BASH, str(repo / "scripts/init.sh"),
+                    "--no-domain", "--domain", "demo.invalid", "--user", "alice",
+                    "--age-key", str(age_key), "--non-interactive",
+                ],
+                cwd=repo, capture_output=True, text=True, timeout=30,
+            )
+            self.assertNotEqual(r_conflict.returncode, 0)
+
+            # 1) 无域名初始化
+            r = subprocess.run(
+                [
+                    BASH, str(repo / "scripts/init.sh"),
+                    "--no-domain", "--user", "alice",
+                    "--age-key", str(age_key), "--non-interactive",
+                ],
+                cwd=repo, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotIn("AGE-SECRET-KEY-", r.stdout + r.stderr)
+            fj = json.loads((repo / "fleet.json").read_text(encoding="utf-8"))
+            self.assertEqual(fj["site"]["base_domain"], "")
+            self.assertEqual(fj["site"]["acme_email"], "")
+            self.assertEqual(fj["site"]["default_user"], "alice")
+            env = dict(os.environ, SOPS_AGE_KEY_FILE=str(age_key))
+            sec1 = json.loads(
+                subprocess.run(
+                    ["sops", "-d", "--output-type", "json", str(repo / "secrets/secrets.sops.yaml")],
+                    env=env, capture_output=True, text=True, check=True,
+                ).stdout
+            )
+            alice_uuid = sec1["users"]["alice"]["vless_uuid"]
+
+            # 2) 后续升级加域名：保留原有 alice 凭据，更新 base_domain 与 acme_email
+            r_up = subprocess.run(
+                [
+                    BASH, str(repo / "scripts/init.sh"),
+                    "--domain", "demo.invalid", "--email", "ops@demo.invalid", "--user", "alice",
+                    "--age-key", str(age_key), "--non-interactive",
+                ],
+                cwd=repo, capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(r_up.returncode, 0, r_up.stderr)
+            fj2 = json.loads((repo / "fleet.json").read_text(encoding="utf-8"))
+            self.assertEqual(fj2["site"]["base_domain"], "demo.invalid")
+            self.assertEqual(fj2["site"]["acme_email"], "ops@demo.invalid")
+            sec2 = json.loads(
+                subprocess.run(
+                    ["sops", "-d", "--output-type", "json", str(repo / "secrets/secrets.sops.yaml")],
+                    env=env, capture_output=True, text=True, check=True,
+                ).stdout
+            )
+            self.assertEqual(sec2["users"]["alice"]["vless_uuid"], alice_uuid)
 
     def test_check_sanitized_auto_template_uses_parsed_base_domain(self):
         with tempfile.TemporaryDirectory() as tmp:

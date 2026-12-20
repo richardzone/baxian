@@ -26,7 +26,7 @@ description: 日常运维与排障向导：运行冒烟测试、排查代理连�
    ./scripts/smoke-test.sh '<host>'
    ```
    - 若本机网络（公司网 / WARP）拦截非 443 UDP，先测 `./scripts/smoke-test.sh '<host>' --no-hy2` 判断 REALITY 是否正常；有第 2 台节点时可用 `--hy2-via '<other>'` 借机复测。
-2. **核对 DNS 与端口**：
+2. **核对 DNS 与端口**（纯 IP 直连节点跳过 DNS，只查云安全组 `TCP 443`）：
    ```bash
    dig +short A '<host>.<根域名>' @1.1.1.1
    dig +short CNAME '_acme-challenge.<host>.<根域名>' @1.1.1.1
@@ -89,11 +89,11 @@ VPS 重装系统后 SSH host key 会变化，导致节点无法解密自己的 `
 
 ### 场景 5：扩容第 2+ 台节点 / 多节点金丝雀部署
 
-1. 用 `add-host.sh` 接入新节点（步骤与 `baxian-setup` Phase 3–6 一致）：
+1. 用 `add-host.sh` 接入新节点（步骤与 `baxian-setup` Phase 3–6 一致；若新节点也走纯 IP 模式加 `--ip-only`）：
    ```bash
    ./scripts/add-host.sh '<host2>' --ssh '<user@ip>' [--port '<端口>'] --key '<私钥路径>' --tag '<展示名>'
    ```
-2. 配好新节点的 DNS（A + `_acme-challenge` CNAME，灰云）和云安全组 → `git add` + `./scripts/check-all.sh` + `git commit`。
+2. 配好新节点的 DNS（仅域名模式：A + `_acme-challenge` CNAME，灰云）和云安全组 → `git add` + `./scripts/check-all.sh` + `git commit`。
 3. 拿到门禁 4 确认后，先单独部署并冒烟验证新节点：
    ```bash
    ./scripts/deploy.sh '<host2>' --build && ./scripts/deploy.sh '<host2>'
@@ -108,7 +108,34 @@ VPS 重装系统后 SSH host key 会变化，导致节点无法解密自己的 `
 
 ---
 
-### 场景 6：升级上游模板、`flake.lock` 或节点下线 / 灾备
+### 场景 6：将纯 IP 节点升级为域名 + Hysteria2 双协议
+
+如果用户最初用 `--no-domain` 起步，后来买了域名（或注册了免费 CNAME 域名如 deSEC `*.dedyn.io`），按以下 6 步平滑升级（原有 REALITY 凭据与公钥不变，老客户端不断连）：
+
+1. 检查本机是否已装 `dig`（当初如用 `--ip-only` 跳过了 `dig`，此时先补齐，确保 DNS 检查与冒烟测试可用）：
+   ```bash
+   ./scripts/install-deps.sh --check
+   ```
+   若返回退出码 `2`（缺少 `dig`），先跑 `./scripts/install-deps.sh --dry-run` 征得用户同意后执行 `./scripts/install-deps.sh --yes`。
+2. 更新站点的根域名与 ACME 邮箱（幂等，保留已有 age 密钥与用户凭据）：
+   ```bash
+   ./scripts/init.sh --domain '<根域名>' --email '<邮箱>' --non-interactive
+   ```
+3. **拿到门禁 4 确认后**为该节点补齐 `acme-dns`、`hysteria2_obfs` 并启用 Hysteria2：
+   ```bash
+   ./scripts/add-host.sh '<host>' --enable-domain
+   ```
+4. **【门禁 2 & 3】**在 DNS 控制台添加 `A`/`AAAA` 记录与 `_acme-challenge.<域名>` CNAME（灰云 DNS Only），在云安全组额外放行 `UDP 30000-30030`，并用 `dig` 实测生效。
+5. 跑 `./scripts/check-all.sh` 并提交 git，**拿到门禁 4 确认后**部署与冒烟：
+   ```bash
+   ./scripts/deploy.sh '<host>' --build && ./scripts/deploy.sh '<host>'
+   ./scripts/smoke-test.sh '<host>'
+   ```
+6. 重新导出客户端配置（`./scripts/client-config.py`），导入即可同时获得 REALITY + Hysteria2 两条线路。
+
+---
+
+### 场景 7：升级上游模板、`flake.lock` 或节点下线 / 灾备
 
 详细命令见仓库根目录 `docs/runbook.md` 第 9–10 节：
 - **拉取上游 `baxian` 更新**：`git fetch upstream && git merge upstream/main` → `./scripts/check-all.sh` → 门禁 4 确认后部署。

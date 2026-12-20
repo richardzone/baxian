@@ -122,6 +122,22 @@ console.log('ok vnstat missing month is unknown, not 0; stopped baxian-vnstat wa
 }
 console.log('ok egress table alert is page-only warn');
 
+// 无域名纯 IP 节点（protocols: ['REALITY']，无 @cert）不得触发证书缺失告警
+{
+  const ipInv = {
+    hosts: [{
+      name: 'ip-node', status: 'live', ssh: 'ip-node', stack: 'system-manager',
+      domain: '', ip: '203.0.113.10', protocols: ['REALITY'], host_key: 'ssh-ed25519 AAAA',
+    }],
+  };
+  const st = buildStatuses(ipInv, {
+    'ip-node': { raw: '@unit sing-box active\n@unit baxian-firewall active\n@end\n', received_at: now - 30, source: 'push' },
+  });
+  const al = buildAlerts(ipInv, st, now);
+  assert.equal(al.filter(a => a.key.includes('cert')).length, 0, 'IP-only REALITY host must not raise cert alerts');
+}
+console.log('ok IP-only REALITY host triggers no cert alerts');
+
 // Worker 集成测试
 let source = fs.readFileSync(new URL('fleet-worker.js', cf), 'utf8');
 source = source.replace(/^import (\w+) from "([^"\n]+)";$/gm, (_, name) =>

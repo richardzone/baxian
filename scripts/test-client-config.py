@@ -102,8 +102,19 @@ class ClientConfigTests(unittest.TestCase):
         self.users = {"bob": perm(True)}
         self.users["bob"]["protocols"] = []
         for host in self.hosts.values():
-            host["protocols"] = set()
+            host["protocols"] = {"hysteria2"}
         self.assert_dedicated("bob", 0)
+
+    def test_dedicated_skips_domain_host_with_hysteria2_disabled(self):
+        self.hosts["two"]["protocols"] = {"reality"}
+        sb = self.build("singbox", "bob")
+        outs = [o for o in sb["outbounds"] if "server" in o]
+        self.assertEqual([o["server"] for o in outs], ["one.invalid"])
+        clash = self.clash("bob")["proxies"]
+        self.assertEqual([p["server"] for p in clash], ["one.invalid"])
+        uris = [ln for ln in self.build("uris", "bob").splitlines() if ln.strip()]
+        self.assertEqual(len(uris), 1)
+        self.assertIn("@one.invalid:", uris[0])
 
     def test_disabled_dedicated_rejected_all_formats(self):
         for kind in ("links", "uris", "singbox", "clash"):
@@ -321,6 +332,70 @@ class ClientConfigTests(unittest.TestCase):
                     p.write_text(json.dumps(minimal))
                     res = subprocess.run(["sing-box", "check", "-c", str(p)], capture_output=True, text=True, timeout=20)
                 self.assertEqual(res.returncode, 0, res.stderr)
+
+    def test_ip_only_ipv4_and_ipv6_configs_and_uri_brackets(self):
+        self.hosts = {
+            "v4node": dict(
+                domain="", ip="203.0.113.10", tag="SG IPv4", dedicated_base=31000,
+                reality_port=443, hy2_port=30000, hop_start=30000, hop_end=30030,
+                tuic_port=30443, naive_port=443,
+                public_key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                short_id="0123456789abcdef", handshake="example.invalid",
+                # 即使误带 hysteria2/tuic/naive，无域名节点也不得产出依赖 TLS 证书的协议
+                protocols=set(PROTOCOLS),
+            ),
+            "v6node": dict(
+                domain="", ip="[2001:0db8::1]", tag="JP IPv6", dedicated_base=32000,
+                reality_port=443, hy2_port=30000, hop_start=30000, hop_end=30030,
+                tuic_port=30443, naive_port=443,
+                public_key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                short_id="0123456789abcdef", handshake="example.invalid",
+                protocols={"reality"},
+            ),
+        }
+        self.secrets["hosts"] = {"v4node": None}
+
+        sb = self.build("singbox", "shared")
+        outs = [o for o in sb["outbounds"] if "server" in o]
+        self.assertEqual(len(outs), 2)
+        self.assertTrue(all(o["type"] == "vless" for o in outs))
+        self.assertEqual([o["server"] for o in outs], ["203.0.113.10", "2001:db8::1"])
+
+        clash = self.clash("shared")
+        self.assertEqual(len(clash["proxies"]), 2)
+        self.assertTrue(all(p["type"] == "vless" for p in clash["proxies"]))
+        self.assertEqual([p["server"] for p in clash["proxies"]], ["203.0.113.10", "2001:db8::1"])
+
+        uris = [ln for ln in self.build("uris", "shared").splitlines() if ln.strip()]
+        self.assertEqual(len(uris), 2)
+        self.assertIn("@203.0.113.10:443?", uris[0])
+        self.assertIn("@[2001:db8::1]:443?", uris[1])
+        self.assertEqual(urlsplit(uris[1]).hostname, "2001:db8::1")
+        self.assertEqual(urlsplit(uris[1]).port, 443)
+
+        if shutil.which("sing-box"):
+            with tempfile.TemporaryDirectory() as tmp:
+                p = Path(tmp) / "ip-only.json"
+                p.write_text(json.dumps({"outbounds": outs}))
+                res = subprocess.run(["sing-box", "check", "-c", str(p)], capture_output=True, text=True, timeout=20)
+                self.assertEqual(res.returncode, 0, res.stderr)
+
+        # 全员纯 IP 节点时，专属入站用户（依赖 Hysteria2 域名证书）应明确拒绝
+        with self.assertRaises(ValueError):
+            self.build("singbox", "bob")
+
+    def test_dedicated_inbound_skips_ip_only_hosts_in_mixed_fleet(self):
+        self.hosts["ipnode"] = dict(
+            domain="", ip="203.0.113.55", tag="IP Node", dedicated_base=33000,
+            reality_port=443, hy2_port=30000, hop_start=30000, hop_end=30030,
+            tuic_port=30443, naive_port=443,
+            public_key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            short_id="0123456789abcdef", handshake="example.invalid",
+            protocols={"reality"},
+        )
+        sb = self.build("singbox", "bob")
+        outs = [o for o in sb["outbounds"] if "server" in o]
+        self.assertEqual([o["server"] for o in outs], ["one.invalid", "two.invalid"])
 
 
 if __name__ == "__main__":

@@ -191,9 +191,14 @@ def nix_export(fleet: dict) -> dict:
         arch = (h.get("shape") or {}).get("arch")
         if arch not in ("x86_64", "aarch64"):
             raise ValueError(f"fleet.yaml 里 {h['name']} 的 shape.arch 应为 x86_64 或 aarch64，实际是 {arch!r}")
-        if not h.get("domain"):
-            raise ValueError(f"fleet.yaml 里 {h['name']} 没有 domain")
-        hosts[h["name"]] = {"system": f"{arch}-linux", "domain": h["domain"], "status": h["status"]}
+        domain = h.get("domain") or ""
+        ip = h.get("ip") or ""
+        if not domain and not ip:
+            raise ValueError(f"fleet.yaml 里 {h['name']} 必须至少配置 domain 或 ip")
+        entry = {"system": f"{arch}-linux", "domain": domain, "status": h["status"]}
+        if ip:
+            entry["ip"] = str(ip)
+        hosts[h["name"]] = entry
     return {
         "_generated": "由 scripts/fleet_yaml.py --write-json 从 fleet.yaml 生成，不要手改",
         "site": site,

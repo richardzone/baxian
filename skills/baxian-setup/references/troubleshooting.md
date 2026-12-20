@@ -1,4 +1,4 @@
-# 常见问题与排障速查（Top 10）
+# 常见问题与排障速查
 
 遇到报错先对照下面排查，大多数情况 2 分钟就能定位。
 
@@ -12,7 +12,7 @@
   # 若未同步：
   ssh <host> 'sudo timedatectl set-ntp true && sleep 5 && timedatectl status'
   ```
-- 其次检查云控制台安全组是否放行了 `TCP 443`，以及域名 A 记录在 Cloudflare 上是不是误开了**橙云（Proxied）**（必须是灰云 DNS Only）。
+- 其次检查云控制台安全组是否放行了 `TCP 443`；如为**域名模式**，还需确认域名 A 记录在 Cloudflare 上没有误开**橙云（Proxied）**（必须是灰云 DNS Only）。
 
 ## 2. Hysteria2 连不上，日志报 ACME / TLS 证书错误
 
@@ -85,3 +85,9 @@
 
 - 检查 `~/.config/sops/age/keys.txt` 是否存在且权限为 `600`，或 `SOPS_AGE_KEY_FILE` 是否指向正确路径。
 - 用 `age-keygen -y ~/.config/sops/age/keys.txt` 核对公钥是否与 `.sops.yaml` 里的 `&admin` 一致。
+
+## 11. `install-deps.sh` 安装后仍提示找不到命令，或纯 IP 模式无法探测公网 IP
+
+- **Linux / WSL2 找不到 `sops` / `sing-box`**：`install-deps.sh` 默认装到 `~/.local/bin` 且不主动改 shell 配置，运行 `export PATH="$HOME/.local/bin:$PATH"` 即可（macOS Homebrew 不在 `PATH` 时运行 `eval "$(/opt/homebrew/bin/brew shellenv)"`）。
+- **纯 IP 模式提示无法探测公网 IP**：若通过跳板机或域名 SSH 连接 VPS，在 `add-host.sh` 显式加 `--ip <VPS公网IP>` 即可。
+- **`smoke-test.sh` 域名模式报 `198.18.x.x` Fake-IP**：说明本机当前开启了带 Fake-IP 接管的代理客户端，暂时关闭代理/Fake-IP、确保 `1.1.1.1` 可直连，或换网络再测。

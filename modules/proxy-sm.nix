@@ -32,7 +32,7 @@ let
   assertChecked = lib.foldl'
     (acc: a: if a.assertion then acc else throw "baxian.proxy 配置断言失败：${a.message}")
     true
-    (lib'.mkAssertions { inherit cfg activeUsers naivePort; });
+    (lib'.mkAssertions { inherit cfg activeUsers naivePort inbounds; });
 
   singboxPkg = lib'.mkPackage { inherit pkgs lib cfg; };
 
@@ -51,7 +51,7 @@ let
         exit 1
       fi
     '' else ''
-      echo "缺 secrets/hosts/${name}.sops.yaml（或没有 git add）：这台的 REALITY 私钥、obfs、acme-dns 凭据都在里面，先跑 add-host.sh" >&2
+      echo "缺 secrets/hosts/${name}.sops.yaml（或没有 git add）：这台的 REALITY 私钥（及域名模式下的 obfs / acme-dns 凭据）都在里面，先跑 add-host.sh" >&2
       exit 1
     ''}
     jq 'def fake:

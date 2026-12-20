@@ -362,11 +362,16 @@ done < "$plan_file"
 
 fail=0
 report() {
-  local h="$1" rc="$2" status smoke_res
+  local h="$1" rc="$2" status smoke_res exp_smoke h_dom
   if [ "$rc" = 0 ]; then
     status=$(grep -E "跳过激活|正常运行|已是目标版本" "$logdir/$h.log" | tail -1 | sed -E 's/^\[[0-9:]+\] //; s/。下一步.*//; s/，工作区有未提交改动/*/' || true)
     smoke_res=$(grep -cE "✅" "$logdir/$h.log" || true)
-    printf '  ✅ %-10s %s%s\n' "$h" "$status" "$([ "$smoke" = 1 ] && echo "  冒烟 ${smoke_res}/2")"
+    h_dom=$(jq -r --arg h "$h" '.hosts[$h].domain // ""' fleet.json 2>/dev/null || true)
+    exp_smoke=2
+    if [ -z "$h_dom" ] || [[ "$h_dom" == *:* ]] || [[ "$h_dom" =~ ^[0-9.]+$ ]]; then
+      exp_smoke=1
+    fi
+    printf '  ✅ %-10s %s%s\n' "$h" "$status" "$([ "$smoke" = 1 ] && echo "  冒烟 ${smoke_res}/${exp_smoke}")"
   else
     fail=1
     printf '  ❌ %-10s %s（详见 %s）\n' "$h" "$([ "$rc" = 2 ] && echo 冒烟测试失败 || echo 部署失败)" "$logdir/$h.log"

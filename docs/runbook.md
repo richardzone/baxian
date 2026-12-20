@@ -6,15 +6,21 @@
 
 ## 1. 接入新节点
 
+支持「无域名纯 IP 模式（仅 VLESS + REALITY，零 DNS）」与「有域名双协议模式（REALITY + Hysteria2）」。
+
 ```bash
 # 1) 接入：配置 SSH 别名、目标机装 Nix、推导 age 公钥并更新 .sops.yaml、
-#    生成 REALITY/obfs/acme-dns 加密凭据、生成 hosts-sm/<host>.nix 与 fleet.yaml 条目（status: pending）
-./scripts/add-host.sh node2 --ssh ubuntu@203.0.113.20 --key ~/.ssh/id_ed25519 --tag "JP Node 2"
+#    生成加密凭据、生成 hosts-sm/<host>.nix 与 fleet.yaml 条目（status: pending）
+#    - 无域名纯 IP 模式（当 site.base_domain 为空时可省略 --ip-only；跳板/域名 SSH 可加 --ip <公网IP>）：
+./scripts/add-host.sh node2 --ssh ubuntu@203.0.113.20 --key ~/.ssh/id_ed25519 --tag "JP Node 2" --ip-only
+#    - 有域名双协议模式（额外生成 obfs + acme-dns 账号）：
+# ./scripts/add-host.sh node2 --ssh ubuntu@203.0.113.20 --key ~/.ssh/id_ed25519 --tag "JP Node 2"
 
-# 2) 按脚本提示在 DNS 控制台配好两条灰云（DNS Only）记录：
-#    A      node2.<base_domain>                 -> <VPS_IP>
-#    CNAME  _acme-challenge.node2.<base_domain> -> <subdomain>.auth.acme-dns.io
-#    并在云控制台放行 TCP 443 + UDP 30000-30030
+# 2) 云防火墙与 DNS：
+#    - 纯 IP 模式：跳过 DNS，只需在云控制台放行 TCP 443
+#    - 域名模式：放行 TCP 443 + UDP 30000-30030，并在 DNS 控制台配好两条灰云（DNS Only）记录：
+#        A      node2.<base_domain>                 -> <VPS_IP>
+#        CNAME  _acme-challenge.node2.<base_domain> -> <subdomain>.auth.acme-dns.io
 
 # 3) 暂存、跑离线总检并提交
 git add -A
@@ -27,7 +33,7 @@ git commit -m "feat: add node2"
 # 5) 激活部署
 ./scripts/deploy.sh node2
 
-# 6) 冒烟测试（确认 REALITY 和 Hysteria2 出口 IP 都正确）
+# 6) 冒烟测试（纯 IP 模式自动只测 REALITY；域名模式测试 REALITY 和 Hysteria2）
 ./scripts/smoke-test.sh node2
 
 # 7) 上线：把 fleet.yaml 里 node2 的 status: pending 改成 live，同步 fleet.json
@@ -37,6 +43,14 @@ git add fleet.yaml fleet.json && git commit -m "chore: mark node2 live"
 # 8) 重新生成客户端配置（如启用了 Cloudflare 订阅/仪表盘则同步发布）
 ./scripts/client-config.py
 ```
+
+### 纯 IP 节点升级为域名 + Hysteria2
+
+1. 若当初以 `--ip-only` 跳过了 `dig`，先运行 `./scripts/install-deps.sh --check`（缺失则补装）。
+2. 更新站点根域名与邮箱：`./scripts/init.sh --domain <根域名> --email <邮箱> --non-interactive`
+3. 补齐节点 `acme-dns` / `hysteria2_obfs` 并启用 Hysteria2：`./scripts/add-host.sh <host> --enable-domain`
+4. 在 DNS 控制台添加 `A`/`AAAA` 与 `_acme-challenge.<域名>` CNAME（灰云），并在云安全组放行 `UDP 30000-30030`。
+5. 跑 `./scripts/check-all.sh` 并提交 → `./scripts/deploy.sh <host> --build && ./scripts/deploy.sh <host>` → `./scripts/smoke-test.sh <host>` → `./scripts/client-config.py`。
 
 ### 节点重装系统后（SSH host key 变了）
 
@@ -78,7 +92,7 @@ git add fleet.yaml fleet.json && git commit -m "chore: mark node2 live"
 - **临时停用**：在 `modules/users.nix` 给该用户加 `enable = false;` → 重新部署。
 - **彻底撤销**：删除 `modules/users.nix` 里该用户条目 → 重新部署，凭据立即失效。
 
-> 审计不需要开 `dedicatedInbound`：`sing-box` 共享 inbound 的连接日志已自带用户名。只有需要给某人单独限速或独立封禁端口时才开 `dedicatedInbound = true`。
+> 审计不需要开 `dedicatedInbound`：`sing-box` 共享 inbound 的连接日志已自带用户名。只有需要给某人单独限速或独立封禁端口时才开 `dedicatedInbound = true`（**仅适用于启用了域名 + Hysteria2 的节点，纯 IP 节点不生效**）。
 
 ---
 

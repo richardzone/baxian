@@ -11,6 +11,13 @@ let
 in
 rec {
 
+  isIpLiteral = s:
+    builtins.match "[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+" s != null
+    || builtins.match ".*:.*" s != null;
+
+  hasRealDomain = domain:
+    domain != "" && !(isIpLiteral domain);
+
   # ── 用户筛选与端口分配 ────────────────────────────────
   mkParts =
     { cfg
@@ -25,9 +32,14 @@ rec {
       # 共享 inbound：主用户及不需要端口级隔离的访客
       sharedUsers = filterAttrs (_: u: !u.dedicatedInbound) activeUsers;
 
-      # 独立 inbound：每人一个 Hysteria2 端口，仅用于端口级隔离
-      dedicatedList = lib.sort (a: b: a < b)
+      # 独立 inbound：每人一个 Hysteria2 端口，仅用于端口级隔离；
+      # 纯 IP（无域名）或未启用 Hysteria2 的节点跳过独立 inbound，避免混合 fleet 里触发 ACME/obfs 占位符错误
+      allDedicated = lib.sort (a: b: a < b)
         (lib.attrNames (filterAttrs (_: u: u.dedicatedInbound) activeUsers));
+      dedicatedList =
+        if (hasRealDomain cfg.domain) && cfg.protocols.hysteria2
+        then allDedicated
+        else [ ];
 
       # 按用户名排序依次递增，结果稳定可预期。
       # ⚠️ scripts/client-config.py 算独立端口的逻辑必须与此保持一致
@@ -270,13 +282,39 @@ rec {
     };
 
   # ── 断言 ──────────────────────────────────────────────
-  mkAssertions = { cfg, activeUsers, naivePort }: [
+  mkAssertions = { cfg, activeUsers, naivePort, inbounds ? [ ] }:
+    let
+      needsAcme =
+        if inbounds != [ ]
+        then lib.any (i: builtins.elem i.type [ "hysteria2" "tuic" "naive" ]) inbounds
+        else (cfg.protocols.hysteria2 || cfg.protocols.tuic || cfg.protocols.naive);
+    in [
     {
       assertion = activeUsers != { };
       message = "baxian.proxy 已启用但没有任何启用的用户";
     }
     {
-      assertion = cfg.dedicatedPortBase > cfg.hysteria2HopEnd;
+      assertion = inbounds != [ ];
+      message = "baxian.proxy 已启用但没有任何有效的协议 inbound（请检查主机 protocols 与 users.nix 协议交集）";
+    }
+    {
+      assertion = needsAcme ->
+        (hasRealDomain cfg.domain
+          && cfg.domain != "example.com"
+          && cfg.domain != "example.invalid");
+      message = ''
+        启用 Hysteria2 / TUIC / Naive 需要真实域名（当前 domain="${cfg.domain}"）。
+        若无域名请保持纯 IP 的 VLESS+REALITY 模式（hysteria2 = false; tuic = false; naive = false;），
+        或先运行 ./scripts/init.sh --domain <根域名> --email <邮箱> 与 ./scripts/add-host.sh <host> --enable-domain。
+      '';
+    }
+    {
+      assertion = needsAcme ->
+        (cfg.acmeEmail != "" && cfg.acmeEmail != "you@example.com");
+      message = "启用 Hysteria2 / TUIC / Naive 需要有效的 ACME 邮箱（请配置 fleet.yaml 的 site.acme_email）";
+    }
+    {
+      assertion = cfg.protocols.hysteria2 -> (cfg.dedicatedPortBase > cfg.hysteria2HopEnd);
       message = ''
         dedicatedPortBase (${toString cfg.dedicatedPortBase}) 必须大于
         hysteria2HopEnd (${toString cfg.hysteria2HopEnd})，否则访客端口会落进

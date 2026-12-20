@@ -13,18 +13,14 @@
 <a id="中文"></a>
 ## 中文
 
-### 1. 你只需要准备三样东西
+### 1. 你只需要准备一样东西（域名可选）
 
-1. **一台海外云服务器（VPS）**：最普通的 1 核 1G 内存就够用（推荐 Ubuntu 或 Debian，Oracle Linux 也支持），需支持 **SSH 密钥登录**与**免密 `sudo`**（一般云厂商默认账号都已配好，Debian `root` 缺 `sudo` 或非 root 需密码时排查手册有 1 行命令搞定）。
-2. **一个自己的域名**：任意域名商买的都可以，后面只需要在域名后台加 2 条解析记录。
-3. **本机装 4 个免费小工具**（忘了装 AI 也会提醒你）：
-   - **macOS**：终端运行这一行即可：
-     ```bash
-     brew install sops age jq sing-box
-     ```
-   - **Linux / Windows（请用 WSL2 Ubuntu）**：安装 `age jq dnsutils rsync`（`apt` 可直接装），并从 GitHub Releases 下载 `sops` 与 `sing-box` 放入 `PATH`（如果你本机已有 Nix，直接 `nix develop` 一键备齐）。
+1. **必填：一台海外云服务器（VPS）**：最普通的 1 核 1G 内存就够用（推荐 Ubuntu 或 Debian，Oracle Linux 也支持），需支持 **SSH 密钥登录**与**免密 `sudo`**（一般云厂商默认账号都已配好，Debian `root` 缺 `sudo` 或非 root 需密码时排查手册有 1 行命令搞定）。
+2. **可选：一个自己的域名（没有也能直接搭！）**：
+   - **没有域名（推荐小白起步）**：直接走 **IP 直连模式（VLESS + REALITY）**，零域名、零 DNS 解析、只需放行 1 个端口（`TCP 443`），买好 VPS 就能直接用；日后买了域名随时可以无痛升级开启 Hysteria2。
+   - **有自己的域名**（任意域名商买的，或支持 CNAME 的免费域名如 [deSEC](https://desec.io/) `*.dedyn.io`）：自动同时开启 **VLESS + REALITY + Hysteria2** 双协议，多一条针对弱网和移动网络优化的备用线路。
 
-> **零门槛起步**：不需要懂 Nix，不需要建 GitHub 私有仓库，也不需要折腾 Cloudflare 账号——全程在你自己电脑上操作（首次构建约需 15–20 分钟，其中在 1G VPS 上首次求值需等几分钟），搭完就能直接在手机和电脑上用。
+> **零门槛起步**：不需要懂 Nix，不需要折腾 Cloudflare 账号，**本机需要的免费小工具 AI 也会自动检查并经你确认后通过 `./scripts/install-deps.sh` 一键装好**（macOS 走 Homebrew，Linux / Windows WSL2 Ubuntu 通过系统包管理器 + SHA256 校验安装）。全程在你自己电脑上操作（首次部署约需 15–20 分钟，其中在 1G VPS 上首次搭建需等几分钟），搭完就能直接在手机和电脑上用。
 
 ---
 
@@ -36,14 +32,15 @@
 
 ```text
 帮我用 https://github.com/richardzone/baxian 搭建一台属于我自己的代理节点：
-1. 先把它 git clone 到本地一个新目录（例如 ~/my-baxian），进入该目录，把上游远端改成只读（git remote rename origin upstream && git remote set-url --push upstream DISABLED），纯本地使用、不需要建远程私有仓库；
+1. 先把它 git clone 到本地一个新目录（例如 ~/my-baxian），进入该目录，把上游远端改成只读（git remote rename origin upstream && git remote set-url --push upstream DISABLED）；
 2. 直接读取该目录下的 AGENTS.md 和 skills/baxian-setup/SKILL.md，后续所有命令都在该目录内执行；
-3. 默认按单节点流程一步步带我完成，用大白话沟通，只问我最少的必填信息，不要提前问多节点或 Cloudflare 扩展；
-4. 遇到需要我备份钥匙、加域名解析、开云服务器端口或部署到服务器时，停下来讲清楚怎么点、等我确认再继续；
-5. 严禁在对话里打印任何私钥、明文密码、客户端配置内容或带 token 的订阅链接。
+3. 先帮我检查本机缺什么工具，有缺失的话经我确认后用 ./scripts/install-deps.sh 自动装好；
+4. 默认按单节点流程一步步带我完成，先问我有没有域名（没有就直接走无域名 IP 直连模式），用大白话沟通，只问我最少的必填信息，不要提前问多节点或 Cloudflare 扩展；
+5. 遇到需要我备份钥匙、加域名解析（如使用域名）、开云服务器端口或部署到服务器时，停下来讲清楚怎么点、等我确认再继续；
+6. 严禁在对话里打印任何私钥、明文密码、客户端配置内容或带 token 的订阅链接。
 ```
 
-AI 会自动帮你把繁琐的命令都跑完；碰到需要你自己动手的地方（比如备份主钥匙、在网页后台加 2 条域名记录、放行端口），它会**停下来用大白话告诉你怎么点**，绝不乱动你的服务器。
+AI 会自动帮你装好本机依赖并把繁琐的命令都跑完；碰到需要你自己动手的地方（比如备份主钥匙、放行端口，或有域名时加 2 条解析记录），它会**停下来用大白话告诉你怎么点**，绝不乱动你的服务器。
 
 #### 搭完之后：打开 `~/my-baxian`，平时一句话就能管
 
@@ -65,13 +62,13 @@ AI 会自动帮你把繁琐的命令都跑完；碰到需要你自己动手的�
 - **手机（iPhone / Android）**：导入 `sing-box.json`（推荐 `sing-box >= 1.12` / `Karing`）或直接复制 `links.txt` 里的链接导入 `Shadowrocket（小火箭）`。
 - **电脑（Mac / Windows）**：导入 `clash.yaml`（`Clash Verge Rev` / `FlClash`）或 `sing-box.json`（`sing-box >= 1.12`）。
 
-> 隐私放心：你的密码、钥匙和配置文件都只存在你自己电脑和服务器上，AI 不会把任何密码或配置内容打印进聊天记录。建议把主钥匙 `~/.config/sops/age/keys.txt` 和 SSH 私钥一起存进密码管理器；以后想跨设备备份配置目录，也可按需推到你自己的私有 Git 仓库。
+> 隐私放心：你的密码、钥匙和配置文件都只存在你自己电脑和服务器上，AI 不会把任何密码或配置内容打印进聊天记录。建议把主钥匙 `~/.config/sops/age/keys.txt` 和 SSH 私钥一起存进密码管理器；日后也可以按需把本地配置目录备份到加密网盘或私人 Git 备份中。
 
 ---
 
 ### 4. 为什么用它，而不是网上随便找的一键脚本？
 
-- **更稳、更抗干扰**：默认同时配好两条高速线路——一条伪装成正常访问大网站，一条专门针对弱网和高丢包优化，手机出门切流量也流畅。
+- **更稳、更抗干扰**：无域名即可跑伪装成正常访问大网站的 `VLESS + REALITY`；配上域名还能再开一条针对弱网和高丢包优化的 `Hysteria2`，手机出门切流量也流畅。
 - **不把密码明文到处留**：所有密码全部自动加密保存；即使每台服务器，也只能解开属于自己的那一份密钥。
 - **不弄脏你的服务器**：不会重装系统，不会乱改你服务器上已有的程序；万一哪天改坏了，随时可以一键退回上一个正常版本。
 - **从小用到大不折腾**：一个人一台服务器直接够用；以后想给朋友开独立账号（随时单独收回）、加第 2 台服务器、或者做个状态监控页，随时喊 AI 加上即可。
@@ -84,23 +81,26 @@ AI 会自动帮你把繁琐的命令都跑完；碰到需要你自己动手的�
 <summary><b>不想用 AI？点这里看纯手动操作步骤（7 步）</b></summary>
 
 ```bash
-# 0. 下载到本地并把模板远端改为只读 upstream（纯本地使用，日后也方便拉上游更新）
+# 0. 下载到本地并把模板远端改为只读 upstream，并一键安装本机依赖工具
 git clone https://github.com/richardzone/baxian my-baxian && cd my-baxian
 git remote rename origin upstream
 git remote set-url --push upstream DISABLED
+./scripts/install-deps.sh
 
-# 1. 初始化你的域名、邮箱、用户名和加密钥匙
-./scripts/init.sh --domain yourdomain.com --email you@yourdomain.com --user alice
+# 1. 初始化仓库和加密钥匙（二选一：无域名纯 IP 起步，或带域名双协议）
+./scripts/init.sh --no-domain --user alice                                         # 无域名 IP 直连（仅 REALITY）
+# ./scripts/init.sh --domain yourdomain.com --email you@yourdomain.com --user alice # 有域名双协议（REALITY + Hysteria2）
 # ⚠️ 请立刻把 ~/.config/sops/age/keys.txt 和你的 SSH 私钥备份到密码管理器（如 1Password / Bitwarden）
 
 # 2. 首次连一次 VPS 信任指纹并确认免密 sudo，再接入云服务器
 ssh -i ~/.ssh/id_ed25519 ubuntu@203.0.113.10 'sudo -n true'
 ./scripts/add-host.sh node1 --ssh ubuntu@203.0.113.10 --key ~/.ssh/id_ed25519 --tag "SG Node 1"
 
-# 3. 按脚本提示去域名后台加 2 条解析（如果用 Cloudflare，记得选「仅 DNS / 灰云」）：
-#    A      node1.yourdomain.com                 -> <服务器公网IP>
-#    CNAME  _acme-challenge.node1.yourdomain.com -> <脚本提示的地址>.auth.acme-dns.io
-#    并在云服务器安全组放行 TCP 443 和 UDP 30000-30030
+# 3. 放行云安全组端口（无域名只开 TCP 443，无需 DNS）：
+#    - 无域名纯 IP 模式：仅放行 TCP 443
+#    - 有域名双协议模式：额外放行 UDP 30000-30030，并在域名后台加 2 条灰云（DNS Only）解析：
+#        A      node1.yourdomain.com                 -> <服务器公网IP>
+#        CNAME  _acme-challenge.node1.yourdomain.com -> <脚本提示的地址>.auth.acme-dns.io
 
 # 4. 本地自检、暂存并保存记录
 ./scripts/check-all.sh
@@ -111,7 +111,7 @@ git commit -m "chore: init site and add node1"
 ./scripts/deploy.sh node1 --build
 ./scripts/deploy.sh node1
 
-# 6. 自动连通性测试（确认代理真的通了）
+# 6. 自动连通性测试（确认代理真的通了；纯 IP 模式自动只测 REALITY）
 ./scripts/smoke-test.sh node1
 
 # 7. 把 fleet.yaml 里 node1 的 status 改成 live，同步提交并生成客户端文件
@@ -119,6 +119,11 @@ python3 scripts/fleet_yaml.py --write-json
 git add fleet.yaml fleet.json && git commit -m "chore: mark node1 live"
 ./scripts/client-config.py
 # 去 build/<你的名字>/ 拿文件导入客户端即可
+
+# 日后从纯 IP 升级为域名 + Hysteria2（随时可用，保留原 REALITY 密钥、旧客户端无需重配）：
+#   ./scripts/init.sh --domain yourdomain.com --email you@yourdomain.com --non-interactive
+#   ./scripts/add-host.sh node1 --enable-domain
+#   # 随后按第 3 步配 2 条 DNS 并放行 UDP 30000-30030，提交后重跑 deploy.sh / smoke-test.sh / client-config.py
 ```
 
 </details>
@@ -126,7 +131,7 @@ git add fleet.yaml fleet.json && git commit -m "chore: mark node1 live"
 <details>
 <summary><b>给想深入审查的工程师：技术栈、安全设计与目录结构</b></summary>
 
-- **协议栈**：默认开启 `VLESS + REALITY`（`443/tcp`，无需证书）与 `Hysteria 2`（`30000-30030/udp`，ACME DNS-01 证书 + `nftables` 端口跳跃）；另预留 `TUIC v5` 与 `NaiveProxy` 可选开关。
+- **协议栈**：无域名纯 IP 模式仅开启 `VLESS + REALITY`（`443/tcp`，无需证书）；绑定域名后自动同时开启 `Hysteria 2`（`30000-30030/udp`，ACME DNS-01 证书 + `nftables` 端口跳跃）；另预留 `TUIC v5` 与 `NaiveProxy` 可选开关。
 - **声明式部署**：基于 Nix `system-manager` 在现有 Ubuntu / Debian / Oracle Linux 上管理 `sing-box`、`nftables` 防火墙与内核安全基线；默认 `stats.enable = false` 直接命中 `cache.nixos.org` 预编译二进制，避免 1 GB VPS 编译 OOM。
 - **密钥与权限隔离**：
   - `sops + age` 加密管理凭据：共享用户凭据在 `secrets/secrets.sops.yaml`，单机私钥在 `secrets/hosts/<host>.sops.yaml`（由节点 SSH Ed25519 host key 派生 age 公钥，仅 admin + 该节点 2 个收件人可解）。
@@ -150,18 +155,14 @@ git add fleet.yaml fleet.json && git commit -m "chore: mark node1 live"
 <a id="english"></a>
 ## English
 
-### 1. What You Need (Just 3 Things)
+### 1. What You Need (Just 1 VPS—Domain Is Optional)
 
-1. **One overseas cloud server (VPS)**: a basic 1 vCPU / 1 GB RAM Linux server is plenty (Ubuntu or Debian recommended; Oracle Linux also works), with **SSH key login** and **passwordless `sudo`** (default on most cloud images; see Troubleshooting if minimal Debian lacks `sudo`).
-2. **One domain name you own**: from any domain registrar—you will only add 2 DNS records later.
-3. **4 free CLI tools on your computer** (the AI checks and reminds you if anything is missing):
-   - **macOS**:
-     ```bash
-     brew install sops age jq sing-box
-     ```
-   - **Linux / Windows (use WSL2 Ubuntu)**: install `age jq dnsutils rsync` via `apt`, plus `sops` and `sing-box` from their GitHub Releases (or simply run `nix develop` if you already have Nix).
+1. **Required: One overseas cloud server (VPS)**: a basic 1 vCPU / 1 GB RAM Linux server is plenty (Ubuntu or Debian recommended; Oracle Linux also works), with **SSH key login** and **passwordless `sudo`** (default on most cloud images; see Troubleshooting if minimal Debian lacks `sudo`).
+2. **Optional: One domain name (not required to get started!)**:
+   - **No domain (easiest start)**: run in **IP-direct mode (`VLESS + REALITY`)**—zero domain, zero DNS records, zero certificates, only 1 firewall port (`TCP 443`). You can upgrade smoothly anytime later once you have a domain.
+   - **With a domain** (any registrar, or a free CNAME-capable domain such as [deSEC](https://desec.io/) `*.dedyn.io`): automatically enables dual protocols (**`VLESS + REALITY` + `Hysteria2`**) for stronger resilience on lossy mobile networks.
 
-> **Zero extra setup**: you do not need to know Nix, create a private GitHub repo, or set up a Cloudflare account. Everything runs locally (first-time setup takes ~15–20 minutes including the initial build on a 1 GB VPS), and once deployed you get ready-to-import config files for your phone and laptop.
+> **Zero extra setup**: you do not need to know Nix or set up a Cloudflare account, and **your AI assistant checks and installs any missing local CLI tools for you** via `./scripts/install-deps.sh` (Homebrew on macOS; package manager + SHA256-verified binaries on Linux / WSL2 Ubuntu). Everything runs locally (first-time setup takes ~15–20 minutes, including a few minutes for the initial setup on a 1 GB VPS), and once deployed you get ready-to-import config files for your phone and laptop.
 
 ---
 
@@ -173,14 +174,15 @@ Copy and send directly to Claude Code, Codex, or Antigravity:
 
 ```text
 Help me set up my own personal proxy server using https://github.com/richardzone/baxian:
-1. Clone it into a new local folder (e.g. ~/my-baxian), cd into it, and rename the remote to read-only upstream (`git remote rename origin upstream && git remote set-url --push upstream DISABLED`)—local-only workflow, no private GitHub repo needed;
+1. Clone it into a new local folder (e.g. ~/my-baxian), cd into it, and rename the remote to read-only upstream (`git remote rename origin upstream && git remote set-url --push upstream DISABLED`);
 2. Read AGENTS.md and skills/baxian-setup/SKILL.md in that folder directly, and run all commands inside that folder;
-3. Guide me in English using plain, beginner-friendly language and follow the single-node workflow, asking only for the minimum required info (skip multi-node and Cloudflare add-ons for now);
-4. Stop and explain clearly before key backup, DNS setup, cloud firewall ports, or any remote write/deployment to my server, and wait for my confirmation;
-5. Never print private keys, plaintext passwords, generated client config contents, or tokenized subscription URLs in chat.
+3. Check my local CLI tools first, and if anything is missing, ask my confirmation and install them automatically with ./scripts/install-deps.sh;
+4. Guide me in English using plain, beginner-friendly language and follow the single-node workflow: ask first whether I have a domain (if not, use IP-direct mode), ask only for the minimum required info, and skip multi-node or Cloudflare add-ons for now;
+5. Stop and explain clearly before key backup, DNS setup (if using a domain), cloud firewall ports, or any remote write/deployment to my server, and wait for my confirmation;
+6. Never print private keys, plaintext passwords, generated client config contents, or tokenized subscription URLs in chat.
 ```
 
-The AI handles all the complex commands for you. Whenever a step needs you to click something (backing up your master key, adding 2 DNS records, opening firewall ports), it pauses and tells you exactly what to do in plain language.
+The AI installs missing local tools and handles all the complex commands for you. Whenever a step needs you to click something (backing up your master key, opening firewall ports, or adding 2 DNS records if using a domain), it pauses and tells you exactly what to do in plain language.
 
 #### After setup: open `~/my-baxian` and manage everything in plain English
 
@@ -202,13 +204,13 @@ After deployment and an automatic connection check, your ready-to-use files are 
 - **Phone (iOS / Android)**: import `sing-box.json` (`sing-box >= 1.12` / `Karing`), or copy the links in `links.txt` into `Shadowrocket`.
 - **Laptop (macOS / Windows)**: import `clash.yaml` (`Clash Verge Rev` / `FlClash`) or `sing-box.json` (`sing-box >= 1.12`).
 
-> Your passwords and keys stay strictly on your own computer and server—never printed in AI chat logs. Back up both `~/.config/sops/age/keys.txt` and your SSH private key in a password manager (and optionally push your local folder to a private Git repo for disaster recovery).
+> Your passwords and keys stay strictly on your own computer and server—never printed in AI chat logs. Back up both `~/.config/sops/age/keys.txt` and your SSH private key in a password manager (and optionally back up your local folder to encrypted cloud storage or a personal Git backup).
 
 ---
 
 ### 4. Why Use This Instead of Random One-Click Scripts?
 
-- **Fast and reliable**: configures two modern protocols out of the box—one disguised as normal HTTPS traffic to major websites, and one tuned for high-packet-loss mobile networks.
+- **Fast and reliable**: works out of the box with no domain using `VLESS + REALITY` (disguised as normal HTTPS traffic to major websites), and adds `Hysteria2` for lossy mobile networks whenever you attach a domain.
 - **No plaintext secrets lying around**: all passwords and keys are encrypted automatically; each server can only unlock its own secrets.
 - **Keeps your server clean**: never wipes your disk or touches existing apps, and you can cleanly roll back to the previous working state anytime.
 - **Grows with you**: great for 1 person on 1 server today; easily add guest accounts, extra servers, or a Cloudflare subscription/status page later with one prompt.
@@ -221,23 +223,26 @@ After deployment and an automatic connection check, your ready-to-use files are 
 <summary><b>Prefer doing it manually without AI? (7 commands)</b></summary>
 
 ```bash
-# 0. Clone locally and set the template remote to read-only upstream
+# 0. Clone locally, set the template remote to read-only upstream, and install local CLI tools
 git clone https://github.com/richardzone/baxian my-baxian && cd my-baxian
 git remote rename origin upstream
 git remote set-url --push upstream DISABLED
+./scripts/install-deps.sh
 
-# 1. Initialize your domain, email, username, and encrypted secrets
-./scripts/init.sh --domain yourdomain.com --email you@yourdomain.com --user alice
+# 1. Initialize encrypted secrets (pick IP-direct without a domain, or dual-protocol with a domain)
+./scripts/init.sh --no-domain --user alice                                         # No domain (VLESS+REALITY)
+# ./scripts/init.sh --domain yourdomain.com --email you@yourdomain.com --user alice # Domain (REALITY+Hysteria2)
 # ⚠️ Back up ~/.config/sops/age/keys.txt and your SSH private key to your password manager right away!
 
 # 2. Trust your VPS SSH fingerprint once & verify passwordless sudo, then onboard
 ssh -i ~/.ssh/id_ed25519 ubuntu@203.0.113.10 'sudo -n true'
 ./scripts/add-host.sh node1 --ssh ubuntu@203.0.113.10 --key ~/.ssh/id_ed25519 --tag "SG Node 1"
 
-# 3. Add the 2 DNS records printed by the script (grey cloud / DNS Only on Cloudflare):
-#    A      node1.yourdomain.com                 -> <VPS_IP>
-#    CNAME  _acme-challenge.node1.yourdomain.com -> <subdomain>.auth.acme-dns.io
-#    And open TCP 443 + UDP 30000-30030 in your cloud security group / firewall.
+# 3. Open cloud firewall ports (IP-direct needs only TCP 443 and zero DNS records):
+#    - IP-direct mode: open TCP 443 only
+#    - Domain mode: also open UDP 30000-30030 and add 2 DNS records (grey cloud / DNS Only on Cloudflare):
+#        A      node1.yourdomain.com                 -> <VPS_IP>
+#        CNAME  _acme-challenge.node1.yourdomain.com -> <subdomain>.auth.acme-dns.io
 
 # 4. Run offline self-checks, stage, and commit locally
 ./scripts/check-all.sh
@@ -248,7 +253,7 @@ git commit -m "chore: init site and add node1"
 ./scripts/deploy.sh node1 --build
 ./scripts/deploy.sh node1
 
-# 6. Run end-to-end smoke test
+# 6. Run end-to-end smoke test (IP-direct automatically tests REALITY only)
 ./scripts/smoke-test.sh node1
 
 # 7. Set node1 status: live in fleet.yaml, sync & commit, and generate client configs
@@ -256,6 +261,11 @@ python3 scripts/fleet_yaml.py --write-json
 git add fleet.yaml fleet.json && git commit -m "chore: mark node1 live"
 ./scripts/client-config.py
 # Import the generated files from build/<your-name>/
+
+# Upgrade from IP-direct to Domain + Hysteria2 anytime later (keeps existing REALITY keys):
+#   ./scripts/init.sh --domain yourdomain.com --email you@yourdomain.com --non-interactive
+#   ./scripts/add-host.sh node1 --enable-domain
+#   # Then add the 2 DNS records & open UDP 30000-30030 (step 3), commit, and re-run deploy.sh / smoke-test.sh / client-config.py
 ```
 
 </details>
@@ -263,7 +273,7 @@ git add fleet.yaml fleet.json && git commit -m "chore: mark node1 live"
 <details>
 <summary><b>For engineers: Architecture, Security Model & Repo Layout</b></summary>
 
-- **Protocols**: `VLESS + REALITY` (`443/tcp`, certless) + `Hysteria 2` (`30000-30030/udp`, ACME DNS-01 + `nftables` port hopping), with optional `TUIC v5` and `NaiveProxy`.
+- **Protocols**: IP-direct mode enables `VLESS + REALITY` (`443/tcp`, certless); attaching a domain also enables `Hysteria 2` (`30000-30030/udp`, ACME DNS-01 + `nftables` port hopping), with optional `TUIC v5` and `NaiveProxy`.
 - **Declarative host management**: Nix `system-manager` manages `sing-box`, `nftables`, and OS hardening on existing Ubuntu, Debian, or Oracle Linux hosts without replacing the OS. Defaults to `stats.enable = false` to pull prebuilt binaries from `cache.nixos.org` (safe on 1 GB VPSes).
 - **Secret & permission isolation**:
   - `sops + age` encrypts shared user credentials (`secrets/secrets.sops.yaml`) and per-host secrets (`secrets/hosts/<host>.sops.yaml`, encrypted only to admin + the host's SSH Ed25519-derived age key).

@@ -24,9 +24,9 @@
       note = "主用户";
     };
 
-    # ── 访客示例（取消注释并生成凭据即可启用）──
+    # ── 访客示例（取消注释并生成凭据即可启用；无域名纯 IP 节点须包含 "reality"）──
     # guest-alice = {
-    #   protocols = [ "hysteria2" ];
+    #   protocols = [ "reality" "hysteria2" ];
     #   note = "Alice · 临时使用";
     #   expires = "2026-12-31";
     # };

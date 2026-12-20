@@ -15,24 +15,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install system tools
+      - name: Install system tools & verify install-deps.sh
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq shellcheck jq age dnsutils rsync
+          sudo apt-get install -y -qq shellcheck
+          ./scripts/install-deps.sh --yes
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Install sops & sing-box
-        run: |
-          set -euo pipefail
-          SOPS_VER="3.9.4"
-          curl -fsSL "https://github.com/getsops/sops/releases/download/v${SOPS_VER}/sops-v${SOPS_VER}.linux.amd64" \
-            -o /tmp/sops
-          sudo install -m 0755 /tmp/sops /usr/local/bin/sops
-
-          SB_VER="1.13.19"
-          curl -fsSL "https://github.com/SagerNet/sing-box/releases/download/v${SB_VER}/sing-box-${SB_VER}-linux-amd64.tar.gz" \
-            -o /tmp/sing-box.tar.gz
-          tar -xzf /tmp/sing-box.tar.gz -C /tmp
-          sudo install -m 0755 "/tmp/sing-box-${SB_VER}-linux-amd64/sing-box" /usr/local/bin/sing-box
+      - name: Verify deps via install-deps.sh --check
+        run: ./scripts/install-deps.sh --check
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
