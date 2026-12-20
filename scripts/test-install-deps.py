@@ -29,7 +29,7 @@ def make_base_bin(tmp: Path, *, os_name: str, arch: str, present_tools, extra_st
     b = tmp / "bin"
     b.mkdir(parents=True, exist_ok=True)
     # 链接必要的系统工具以便脚本在隔离 PATH 中运行
-    for cmd in ("bash", "sh", "awk", "sed", "grep", "date", "dirname", "mkdir", "mktemp", "rm", "cp", "mv", "chmod", "id", "tar", "sha256sum", "shasum", "env"):
+    for cmd in ("bash", "sh", "awk", "sed", "grep", "date", "dirname", "mkdir", "mktemp", "rm", "cp", "mv", "chmod", "id", "tar", "gzip", "sha256sum", "shasum", "env"):
         real = shutil.which(cmd)
         if real and not (b / cmd).exists():
             os.symlink(real, b / cmd)
