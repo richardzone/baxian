@@ -50,7 +50,7 @@ description: 管理 baxian 代理用户与客户端配置：新增亲友/临时�
    ```bash
    ./scripts/client-config.py '<用户名>'
    ```
-   - 只把 `build/<用户名>/` 里的文件清单和导入建议发给用户（由用户经加密通道发给对方）。
+   - 只把 `build/<用户名>/` 里的文件清单和节点数量发给用户，不要只甩路径：按对方使用的手机（iPhone / Android）和电脑（Mac / Windows）系统，参考 [客户端安装与导入指南](../baxian-setup/references/client-setup.md) 给出可直接转发给亲友的大白话安装、导入、开开关步骤，并提醒经 AirDrop 或加密通道传输、导入后顺手删记录。
    - *说明*：Cloudflare 订阅 Worker（`publish-subscriptions.sh`）默认只发布 `SUB_USER`（即主用户 `site.default_user`），不会为新加的亲友生成独立订阅，直接发 `build/<用户名>/` 配置文件即可。
 
 ---
@@ -79,7 +79,7 @@ description: 管理 baxian 代理用户与客户端配置：新增亲友/临时�
 
 - 如需为多个启用用户刷新，按用户名逐个运行即可。
 - 汇报 `build/<用户名>/` 下生成的文件路径与可用节点数即可，绝不打印文件内容。
-- 提醒用户：`build/` 已被 `.gitignore` 忽略，发给手机或其他设备请走 AirDrop / 端到端加密通道。
+- 参考 [客户端安装与导入指南](../baxian-setup/references/client-setup.md) 提醒用户如何安全传到手机并重新导入（`build/` 已被 `.gitignore` 忽略，优先走 AirDrop / 端到端加密通道，导入后删原文件；如果主用户已开启 `/baxian-cloudflare`，重新发布订阅后客户端点更新即可）。
 
 ---
 

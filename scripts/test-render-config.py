@@ -298,6 +298,30 @@ exit 0
         self.assertNotIn("首次求值", readme)
         self.assertNotIn("私有仓库", readme)
         self.assertNotIn("private GitHub repo", readme)
+        self.assertNotIn("严禁在对话里打印", readme)
+        self.assertNotIn("Never print private keys", readme)
+        self.assertNotIn("AI 不会把任何密码或配置内容打印进聊天记录", readme)
+        self.assertNotIn("never printed in AI chat logs", readme)
+        self.assertGreaterEqual(readme.count("skills/baxian-setup/references/client-setup.md"), 4)
+        client_guide = ROOT / "skills/baxian-setup/references/client-setup.md"
+        self.assertTrue(client_guide.is_file())
+        guide_text = client_guide.read_text(encoding="utf-8")
+        self.assertNotIn("sing-box VT", guide_text)
+        for token in ("links.txt", "clash.yaml", "sing-box.json", "/baxian-cloudflare"):
+            self.assertIn(token, guide_text)
+        # 内部给 AI 执行用的零明文红线必须保留在 AGENTS.md 与 Skills 中
+        self.assertIn("零明文密钥输出", (ROOT / "AGENTS.md").read_text(encoding="utf-8"))
+        setup_skill = (ROOT / "skills/baxian-setup/SKILL.md").read_text(encoding="utf-8")
+        users_skill = (ROOT / "skills/baxian-users/SKILL.md").read_text(encoding="utf-8")
+        ops_skill = (ROOT / "skills/baxian-ops/SKILL.md").read_text(encoding="utf-8")
+        cf_skill = (ROOT / "skills/baxian-cloudflare/SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("零明文输出红线", setup_skill)
+        self.assertIn("严禁打印任何凭据或客户端配置内容", users_skill)
+        self.assertIn("严禁输出任何敏感明文", ops_skill)
+        self.assertIn("零明文输出", cf_skill)
+        self.assertIn("references/client-setup.md", setup_skill)
+        for skill_text in (users_skill, ops_skill, cf_skill):
+            self.assertIn("../baxian-setup/references/client-setup.md", skill_text)
         # proxy-lib.nix：无域名 IP 直连模式护栏（hasRealDomain / needsAcme / 非空 inbounds / dedicatedList 门控）
         self.assertIn("hasRealDomain", lib_src)
         self.assertIn("needsAcme", lib_src)

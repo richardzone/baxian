@@ -178,11 +178,10 @@ description: 面向零 Nix / system-manager / sops 经验小白的交互式向�
      ```bash
      ./scripts/client-config.py
      ```
-3. 告诉用户客户端文件位置与导入方法：
-   - `build/<用户名>/sing-box.json`：适用于 `sing-box >= 1.12` / SFI（iOS）/ SFA（Android）/ Karing
-   - `build/<用户名>/clash.yaml`：适用于 Clash Verge Rev / FlClash / Mihomo
-   - `build/<用户名>/links.txt`：适用于 Shadowrocket / v2rayN 等粘贴单条节点链接导入
-   - 提醒：`build/` 已被 `.gitignore` 排除，发给手机或其他设备请走 AirDrop / 端到端加密通道。
+3. **手把手带用户把节点导进手机/电脑（不要只甩 3 个文件路径！）**：
+   - 先简单问一句（或按已知信息判断）用户用的是什么手机（iPhone / Android）和电脑（Mac / Windows），再对照 [references/client-setup.md](references/client-setup.md) 用大白话给出**直接照着点的安装、导入、开开关与验证步骤**（包括：文件在 `build/<用户名>/`、怎么安全传到手机、Clash 记得开「系统代理」、iOS 非国区 Apple ID、官方 `sing-box >= 1.12`、以及用 `https://ip.sb` 或 Google 验证）。
+   - 同时说明：`build/<用户名>/` 里默认就拿本地文件直接用（`clash.yaml` 和 `sing-box.json` 已自带国内直连分流，`build/` 已被 `.gitignore` 排除）；**如果以后想要一个自动更新的订阅链接，直接跟我说就行（`/baxian-cloudflare`）**。
+   - **严禁**读取或打印 `build/<用户名>/*` 的任何文件内容，只报本地路径和节点数量。
 
 ---
 

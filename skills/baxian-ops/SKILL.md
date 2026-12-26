@@ -99,7 +99,7 @@ VPS 重装系统后 SSH host key 会变化，导致节点无法解密自己的 `
    ./scripts/deploy.sh '<host2>' --build && ./scripts/deploy.sh '<host2>'
    ./scripts/smoke-test.sh '<host2>'
    ```
-4. 将 `fleet.yaml` 中 `<host2>` 改为 `status: live` → `python3 scripts/fleet_yaml.py --write-json` → `git commit` → `./scripts/client-config.py`。
+4. 将 `fleet.yaml` 中 `<host2>` 改为 `status: live` → `python3 scripts/fleet_yaml.py --write-json` → `git commit` → `./scripts/client-config.py`（参考 [客户端安装与导入指南](../baxian-setup/references/client-setup.md) 提醒用户重新导入，或若已启用 `/baxian-cloudflare` 则重新发布订阅后客户端点更新）。
 5. 以后多台节点统一升级时，直接用金丝雀部署脚本（自动挑大内存节点求值、先金丝雀冒烟再并行其余）：
    ```bash
    ./scripts/deploy-fleet.sh --all
@@ -131,7 +131,7 @@ VPS 重装系统后 SSH host key 会变化，导致节点无法解密自己的 `
    ./scripts/deploy.sh '<host>' --build && ./scripts/deploy.sh '<host>'
    ./scripts/smoke-test.sh '<host>'
    ```
-6. 重新导出客户端配置（`./scripts/client-config.py`），导入即可同时获得 REALITY + Hysteria2 两条线路。
+6. 重新导出客户端配置（`./scripts/client-config.py`），按 [客户端安装与导入指南](../baxian-setup/references/client-setup.md) 重新导入即可同时获得 REALITY + Hysteria2 两条线路（若已开启 `/baxian-cloudflare`，重新发布订阅后客户端点更新即可）。
 
 ---
 

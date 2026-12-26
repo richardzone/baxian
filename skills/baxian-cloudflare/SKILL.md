@@ -39,6 +39,7 @@ description: 可选 Cloudflare 扩展配置向导：独立开启 Cloudflare Work
    ```bash
    ./scripts/publish-subscriptions.sh --links
    ```
+   并参考 [客户端安装与导入指南](../baxian-setup/references/client-setup.md) 用大白话告诉用户这 3 条链接（`.../clash`、`.../singbox`、`.../uris`）分别粘贴进手机/电脑的哪个软件里。
 
 ---
 

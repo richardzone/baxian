@@ -36,8 +36,7 @@
 2. 直接读取该目录下的 AGENTS.md 和 skills/baxian-setup/SKILL.md，后续所有命令都在该目录内执行；
 3. 先帮我检查本机缺什么工具，有缺失的话经我确认后用 ./scripts/install-deps.sh 自动装好；
 4. 默认按单节点流程一步步带我完成，先问我有没有域名（没有就直接走无域名 IP 直连模式），用大白话沟通，只问我最少的必填信息，不要提前问多节点或 Cloudflare 扩展；
-5. 遇到需要我备份钥匙、加域名解析（如使用域名）、开云服务器端口或部署到服务器时，停下来讲清楚怎么点、等我确认再继续；
-6. 严禁在对话里打印任何私钥、明文密码、客户端配置内容或带 token 的订阅链接。
+5. 遇到需要我备份钥匙、加域名解析（如使用域名）、开云服务器端口或部署到服务器时，停下来讲清楚怎么点、等我确认再继续。
 ```
 
 AI 会自动帮你装好本机依赖并把繁琐的命令都跑完；碰到需要你自己动手的地方（比如备份主钥匙、放行端口，或有域名时加 2 条解析记录），它会**停下来用大白话告诉你怎么点**，绝不乱动你的服务器。
@@ -57,12 +56,18 @@ AI 会自动帮你装好本机依赖并把繁琐的命令都跑完；碰到需�
 
 ### 3. 搭好之后怎么用？
 
-部署完成并测通后，AI 会在你电脑的 `build/<你的名字>/` 文件夹里生成现成的配置文件，直接导入你常用的客户端就行：
+部署完成并测通后，AI 会在你电脑的 `build/<你的名字>/` 里生成现成配置——**不用配 Cloudflare，直接导入手机和电脑就能用**（`clash.yaml` 和 `sing-box.json` 都已自带国内网站自动直连分流）：
 
-- **手机（iPhone / Android）**：导入 `sing-box.json`（推荐 `sing-box >= 1.12` / `Karing`）或直接复制 `links.txt` 里的链接导入 `Shadowrocket（小火箭）`。
-- **电脑（Mac / Windows）**：导入 `clash.yaml`（`Clash Verge Rev` / `FlClash`）或 `sing-box.json`（`sing-box >= 1.12`）。
+| 设备 | 推荐免费/常用软件 | 导入哪个文件 | 怎么打开开关 |
+|---|---|---|---|
+| **iPhone / iPad** | **Shadowrocket（小火箭）**（付费，需非国区 Apple ID）<br>免费替代：**Karing** / 官方 **sing-box**（`>= 1.12`） | 小火箭：复制 `links.txt` 里的链接<br>Karing / sing-box：导入 `sing-box.json` | 选中节点后打开顶部总开关（小火箭保持默认「配置」模式即可国内直连） |
+| **Android** | **FlClash**（推荐，官方 GitHub 下载）<br>或 **Karing** / 官方 **sing-box**（`>= 1.12`） | FlClash：导入 `clash.yaml`<br>Karing / sing-box：导入 `sing-box.json` | 点「配置」选本地文件导入并选中 → 回到首页点启动开关 |
+| **Mac / Windows** | **Clash Verge Rev** 或 **FlClash**（官方 GitHub 下载）<br>备选：**Karing** / 官方 **sing-box**（`>= 1.12`） | 导入 `clash.yaml`（本地导入；Clash Verge 也可直接拖入）<br>Karing / sing-box：导入 `sing-box.json` | 点中配置生效 → 打开 **「系统代理（System Proxy）」**（FlClash 同步点启动；按需开 TUN） |
 
-> 隐私放心：你的密码、钥匙和配置文件都只存在你自己电脑和服务器上，AI 不会把任何密码或配置内容打印进聊天记录。建议把主钥匙 `~/.config/sops/age/keys.txt` 和 SSH 私钥一起存进密码管理器；日后也可以按需把本地配置目录备份到加密网盘或私人 Git 备份中。
+- **想要自动更新的「订阅链接」（可选）**：以后加节点或升级双协议不想手动重导，随时跟 AI 说「帮我配个 Cloudflare 自动订阅链接」（`/baxian-cloudflare`），它会帮你生成各客户端通用的 HTTPS 订阅地址。
+- 详细一步步操作（软件去哪下、怎么安全传到手机、怎么确认连上了、3 个常见小坑）请看 **[客户端安装与导入指南](skills/baxian-setup/references/client-setup.md)**。
+
+> **记得备份钥匙**：你的密钥和配置文件都只保存在你自己的电脑和服务器上。建议把主钥匙 `~/.config/sops/age/keys.txt` 和 SSH 私钥一起存进密码管理器；日后也可以按需把本地配置目录备份到加密网盘或私人 Git 备份中。
 
 ---
 
@@ -148,7 +153,7 @@ git add fleet.yaml fleet.json && git commit -m "chore: mark node1 live"
 
 </details>
 
-- **参考手册**：[AI 搭建指南](skills/baxian-setup/SKILL.md) · [DNS 与云防火墙速查](skills/baxian-setup/references/dns-and-firewall.md) · [常见问题排查](skills/baxian-setup/references/troubleshooting.md) · [可选 Cloudflare 订阅与监控](skills/baxian-setup/references/cloudflare-extensions.md) · [日常运维手册](docs/runbook.md)
+- **参考手册**：[AI 搭建指南](skills/baxian-setup/SKILL.md) · [客户端安装与导入指南](skills/baxian-setup/references/client-setup.md) · [DNS 与云防火墙速查](skills/baxian-setup/references/dns-and-firewall.md) · [常见问题排查](skills/baxian-setup/references/troubleshooting.md) · [可选 Cloudflare 订阅与监控](skills/baxian-setup/references/cloudflare-extensions.md) · [日常运维手册](docs/runbook.md)
 
 ---
 
@@ -178,8 +183,7 @@ Help me set up my own personal proxy server using https://github.com/richardzone
 2. Read AGENTS.md and skills/baxian-setup/SKILL.md in that folder directly, and run all commands inside that folder;
 3. Check my local CLI tools first, and if anything is missing, ask my confirmation and install them automatically with ./scripts/install-deps.sh;
 4. Guide me in English using plain, beginner-friendly language and follow the single-node workflow: ask first whether I have a domain (if not, use IP-direct mode), ask only for the minimum required info, and skip multi-node or Cloudflare add-ons for now;
-5. Stop and explain clearly before key backup, DNS setup (if using a domain), cloud firewall ports, or any remote write/deployment to my server, and wait for my confirmation;
-6. Never print private keys, plaintext passwords, generated client config contents, or tokenized subscription URLs in chat.
+5. Stop and explain clearly before key backup, DNS setup (if using a domain), cloud firewall ports, or any remote write/deployment to my server, and wait for my confirmation.
 ```
 
 The AI installs missing local tools and handles all the complex commands for you. Whenever a step needs you to click something (backing up your master key, opening firewall ports, or adding 2 DNS records if using a domain), it pauses and tells you exactly what to do in plain language.
@@ -199,12 +203,18 @@ This repo includes 4 built-in AI skills (auto-discovered by Claude Code, Codex, 
 
 ### 3. How to Connect Once It's Ready
 
-After deployment and an automatic connection check, your ready-to-use files are saved locally in `build/<your-name>/`:
+After deployment and an automatic connection check, ready-to-use files are saved locally in `build/<your-name>/`—**no Cloudflare needed, ready to import right away** (both `clash.yaml` and `sing-box.json` already route domestic/local traffic direct):
 
-- **Phone (iOS / Android)**: import `sing-box.json` (`sing-box >= 1.12` / `Karing`), or copy the links in `links.txt` into `Shadowrocket`.
-- **Laptop (macOS / Windows)**: import `clash.yaml` (`Clash Verge Rev` / `FlClash`) or `sing-box.json` (`sing-box >= 1.12`).
+| Device | Recommended App | Which File to Import | How to Turn It On |
+|---|---|---|---|
+| **iPhone / iPad** | **Shadowrocket** (paid, non-CN Apple ID)<br>Free options: **Karing** / official **sing-box** (`>= 1.12`) | Shadowrocket: copy links from `links.txt`<br>Karing / sing-box: import `sing-box.json` | Select your node and toggle the main switch ON (keep Shadowrocket on default `Config` routing) |
+| **Android** | **FlClash** (recommended, official GitHub Releases)<br>or **Karing** / official **sing-box** (`>= 1.12`) | FlClash: import `clash.yaml`<br>Karing / sing-box: import `sing-box.json` | Open **Profiles** → import local file & select it → tap the Start switch on Home |
+| **macOS / Windows** | **Clash Verge Rev** or **FlClash** (official GitHub Releases)<br>Alternative: **Karing** / official **sing-box** (`>= 1.12`) | Import `clash.yaml` (local file; drag & drop works in Clash Verge)<br>Karing / sing-box: import `sing-box.json` | Click the imported profile to activate → toggle **System Proxy** ON (plus Start in FlClash; optional TUN) |
 
-> Your passwords and keys stay strictly on your own computer and server—never printed in AI chat logs. Back up both `~/.config/sops/age/keys.txt` and your SSH private key in a password manager (and optionally back up your local folder to encrypted cloud storage or a personal Git backup).
+- **Want an auto-updating subscription URL later (optional)?** Just ask your AI to set up a Cloudflare subscription link (`/baxian-cloudflare`)—great if you add servers or upgrade protocols later without re-importing files manually.
+- For step-by-step downloads, safe file transfer to your phone, connection checks, and common gotchas, see the **[Client Setup Guide](skills/baxian-setup/references/client-setup.md)**.
+
+> **Back up your keys**: Your secrets and config files stay on your own computer and server. Save both `~/.config/sops/age/keys.txt` and your SSH private key in a password manager (and optionally back up your local folder to encrypted cloud storage or a personal Git backup).
 
 ---
 
@@ -284,4 +294,4 @@ git add fleet.yaml fleet.json && git commit -m "chore: mark node1 live"
 
 </details>
 
-- **Guides & References (Chinese — your AI assistant will still guide you in English)**: [AI Setup Skill](skills/baxian-setup/SKILL.md) · [DNS & Cloud Firewall Guide](skills/baxian-setup/references/dns-and-firewall.md) · [Troubleshooting](skills/baxian-setup/references/troubleshooting.md) · [Optional Cloudflare Extensions](skills/baxian-setup/references/cloudflare-extensions.md) · [Operations Runbook](docs/runbook.md)
+- **Guides & References (Chinese — your AI assistant will still guide you in English)**: [AI Setup Skill](skills/baxian-setup/SKILL.md) · [Client Setup Guide](skills/baxian-setup/references/client-setup.md) · [DNS & Cloud Firewall Guide](skills/baxian-setup/references/dns-and-firewall.md) · [Troubleshooting](skills/baxian-setup/references/troubleshooting.md) · [Optional Cloudflare Extensions](skills/baxian-setup/references/cloudflare-extensions.md) · [Operations Runbook](docs/runbook.md)
